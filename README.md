@@ -11,17 +11,17 @@ A portable, multi-model AI coding orchestrator for R/Bioconductor packages. Uses
 Clone this repository and add `bin/` to your `PATH`:
 
 ```{bash}
-git clone https://github.com<your-username>/ai-bioc-orchestrator.git ~/tools/ai-bioc-orchestrator
-chmod +x ~/tools/ai-bioc-orchestrator/bin/*
-echo 'export PATH="$HOME/tools/ai-bioc-orchestrator/bin:$PATH"' >> ~/.bashrc
+git clone https://github.com<your-username>/ai-bioc-orchestrator.git ~/Github/ai-bioc-orchestrator
+chmod +x ~/Github/ai-bioc-orchestrator/bin/*
+echo 'export PATH="$HOME/Github/ai-bioc-orchestrator/bin:$PATH"' >> ~/.bashrc
 source ~/.bashrc
 ```
 
 ## 3. Configure Free-Tier API Keys
-Copy `.env.example` to `.env` inside `~/tools/ai-bioc-orchestrator/` and add your keys:
+Copy `.env.example` to `.env` inside `~/Github/ai-bioc-orchestrator/` and add your keys:
 
 ```{bash}
-cp ~/tools/ai-bioc-orchestrator/.env.example ~/tools/ai-bioc-orchestrator/.env
+cp ~/Github/ai-bioc-orchestrator/.env.example ~/Github/ai-bioc-orchestrator/.env
 ```
 
 - `GEMINI_API_KEY`: Google AI Studio (Model 1 - Architect/Manager)
