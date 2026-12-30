@@ -22,18 +22,18 @@ All temporary workflow files live inside `.ai-workflow/` and are automatically a
 
 ## 2. Installation on a New Machine
 
-Clone this repository into `~/Github` and add `bin/` to your `$PATH`:
+Clone this repository into `~/GitHub` and add `bin/` to your `$PATH`:
 
 ```bash
-mkdir -p ~/Github
-git clone https://github.com<jasonserviss>/ai-bioc-orchestrator.git ~/Github/ai-bioc-orchestrator
-chmod +x ~/Github/ai-bioc-orchestrator/bin/*
+mkdir -p ~/GitHub
+git clone https://github.com<jasonserviss>/ai-bioc-orchestrator.git ~/GitHub/ai-bioc-orchestrator
+chmod +x ~/GitHub/ai-bioc-orchestrator/bin/*
 ```
 
 Add the `bin/` directory to your shell profile (`~/.zshrc` on macOS or `~/.bashrc` on Linux):
 
 ```bash
-echo 'export PATH="HOME/Github/ai-bioc-orchestrator/bin:PATH"' >> ~/.zshrc
+echo 'export PATH="HOME/GitHub/ai-bioc-orchestrator/bin:PATH"' >> ~/.zshrc
 source ~/.zshrc
 ```
 
@@ -41,10 +41,10 @@ source ~/.zshrc
 
 ## 3. Configure API Keys & Models
 
-Copy `.env.example` to `.env` inside `~/Github/ai-bioc-orchestrator/` and add your free-tier API keys:
+Copy `.env.example` to `.env` inside `~/GitHub/ai-bioc-orchestrator/` and add your free-tier API keys:
 
 ```bash
-cp ~/Github/ai-bioc-orchestrator/.env.example ~/Github/ai-bioc-orchestrator/.env
+cp ~/GitHub/ai-bioc-orchestrator/.env.example ~/GitHub/ai-bioc-orchestrator/.env
 ```
 
 Edit `.env` with your keys (and optional model overrides):
@@ -70,7 +70,7 @@ CODER_MODEL="groq/qwen-2.5-coder-32b"
 Navigate to any local R/Bioconductor package repository and launch Model 1:
 
 ```bash
-cd ~/Github/your-r-package
+cd ~/GitHub/your-r-package
 ai-dev
 ```
 
