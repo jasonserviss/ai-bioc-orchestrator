@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Resolve orchestrator directory and reload .env dynamically on every run
+ORCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -f "$ORCH_DIR/.env" ]]; then
+  set -a
+  source "$ORCH_DIR/.env"
+  set +a
+fi
+
 MAX_ITERS="${1:-3}"
 PLAN_FILE=".ai-workflow/PLAN.md"
 RULES_FILE=".ai-workflow/AGENTS.md"
@@ -8,7 +16,7 @@ QA_FILE=".ai-workflow/QA_REPORT.md"
 
 # Model 2 = Adversarial QA & Testing | Model 3 = Implementation Engineer
 TESTER_MODEL="${TESTER_MODEL:-openrouter/mistralai/mistral-small-3.1-24b-instruct:free}"
-CODER_MODEL="${CODER_MODEL:-groq/qwen-2.5-coder-32b}"
+CODER_MODEL="${CODER_MODEL:-groq/openai/gpt-oss-120b}"
 
 if [[ ! -f "$PLAN_FILE" ]]; then
   echo "Error: $PLAN_FILE not found. Model 1 must write the plan first."
