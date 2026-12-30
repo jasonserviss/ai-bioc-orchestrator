@@ -1,0 +1,9 @@
+# Local secrets (never commit)
+.env
+.env.local
+
+# OS & editor clutter
+.DS_Store
+.Rhistory
+.RData
+.aider*

@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Resolve the directory where ai-bioc-orchestrator is installed
+ORCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# Load API keys from the central orchestrator .env file
+if [[ -f "$ORCH_DIR/.env" ]]; then
+  set -a
+  source "$ORCH_DIR/.env"
+  set +a
+else
+  echo "Error: $ORCH_DIR/.env not found. Copy .env.example to .env and add your free API keys."
+  exit 1
+fi
+
+# Verify we are inside a Git repository
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "Error: Run 'ai-dev' from inside a target Git repository."
+  exit 1
+fi
+
+# Set up isolated workspace in target repo without modifying tracked .gitignore
+mkdir -p .ai-workflow
+EXCLUDE_FILE="$(git rev-parse --git-dir)/info/exclude"
+grep -qxF '.ai-workflow/' "$EXCLUDE_FILE" 2>/dev/null || echo '.ai-workflow/' >> "$EXCLUDE_FILE"
+
+# Copy default Bioconductor rules if target repo doesn't have custom ones
+if [[ ! -f ".ai-workflow/AGENTS.md" ]]; then
+  cp "$ORCH_DIR/templates/AGENTS.md" .ai-workflow/AGENTS.md
+fi
+
+# Export orchestrator path so Model 1 can invoke 'ai-run-workers'
+export PATH="$ORCH_DIR/bin:$PATH"
+
+echo "Launching Model 1 (Architect & Manager) in $(basename "$PWD")..."
+echo "Tip: Discuss your biological goals. When ready, tell Model 1: 'Save the plan to .ai-workflow/PLAN.md and run ai-run-workers.'"
+
+# Launch Gemini CLI (Model 1) with Architect system instructions
+if command -v agy >/dev/null 2>&1; then
+  agy
+elif command -v gemini >/dev/null 2>&1; then
+  gemini --system-prompt "$(cat "$ORCH_DIR/templates/ARCHITECT_PROMPT.md")"
+else
+  echo "Error: Neither 'agy' (Antigravity CLI) nor 'gemini' (Gemini CLI) is installed."
+  exit 1
+fi
