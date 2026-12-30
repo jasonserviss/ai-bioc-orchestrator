@@ -5,3 +5,4 @@
 - **Testing (`testthat` edition 3):**
   - Every statistical method must be tested against a synthetic null dataset (verifying uniform p-values / controlled false positives) and a positive control dataset.
   - Test biological edge cases: empty/zero-count cells or features, single-sample inputs, `NA` values, and mismatched feature names.
+- Dependencies & Exports: Add any new required packages to DESCRIPTION (Imports or Suggests) and manage all exports and imports exclusively via roxygen2 tags (@export, @importFrom) in R/. Never edit NAMESPACE or man/*.Rd directly.
