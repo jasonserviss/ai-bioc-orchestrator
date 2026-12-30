@@ -26,7 +26,7 @@ Clone this repository into `~/Github` and add `bin/` to your `$PATH`:
 
 ```bash
 mkdir -p ~/Github
-git clone https://github.com<your-username>/ai-bioc-orchestrator.git ~/Github/ai-bioc-orchestrator
+git clone https://github.com<jasonserviss>/ai-bioc-orchestrator.git ~/Github/ai-bioc-orchestrator
 chmod +x ~/Github/ai-bioc-orchestrator/bin/*
 ```
 
