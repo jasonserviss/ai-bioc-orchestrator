@@ -43,6 +43,10 @@ if [[ ! -f "$PLAN_FILE" ]]; then
   exit 1
 fi
 
+# Stream all terminal output to screen AND save a clean copy in .ai-workflow/
+LOG_FILE=".ai-workflow/WORKER_RUN.log"
+exec > >(tee "$LOG_FILE") 2>&1
+
 # ==============================================================================
 # PHASE 1: MODEL 2 (TEST-FIRST SPECIFICATION & ADVERSARIAL QA)
 # Reads ONLY PLAN.md and AGENTS.md—never sees implementation code.
@@ -110,13 +114,13 @@ for ((i=1; i<=MAX_ITERS; i++)); do
   echo "[R Engine] Updating roxygen2 docs/NAMESPACE and running testthat..."
   set +e
   TEST_OUTPUT=$(Rscript - <<'RSCRIPT' 2>&1
-    options(warn = 1)
+    options(warn = 1, rlang_backtrace_on_error = "none")
     if (dir.exists("src") && length(list.files("src", pattern = "\\.(cpp|c)$")) > 0) {
       Rcpp::compileAttributes()
     }
     roxygen2::roxygenise(roclets = c("rd", "namespace"))
     pkgload::load_all(quiet = TRUE)
-    res <- testthat::test_local(stop_on_failure = FALSE, reporter = "summary")
+    res <- testthat::test_local(stop_on_failure = FALSE, reporter = "location")
     df <- as.data.frame(res)
     if (sum(df$failed) > 0 || sum(df$error) > 0) quit(status = 1)
 RSCRIPT
