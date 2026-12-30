@@ -1,26 +1,26 @@
-# Allow Model 1 to launch the worker orchestrator
+# Allow Model 1 to execute the worker orchestrator
 [[rule]]
 toolName = "run_shell_command"
 commandPrefix = "ai-run-workers"
 decision = "allow"
 priority = 200
 
-# Allow Model 1 to inspect diffs and git status
+# Allow Model 1 to inspect repository state and diffs
 [[rule]]
 toolName = "run_shell_command"
 commandPrefix = ["git diff", "git status", "git log"]
 decision = "allow"
 priority = 200
 
-# Block Model 1 from running R/devtools directly (Model 3's job)
+# Block Model 1 from running R or devtools directly (handled by ai-run-workers)
 [[rule]]
 toolName = "run_shell_command"
 commandPrefix = ["Rscript", "R "]
 decision = "deny"
 priority = 300
-denyMessage = "Do not run R or devtools::test() directly. Write .ai-workflow/PLAN.md and delegate execution to ai-run-workers."
+denyMessage = "Model 1 must not run R or devtools directly. Write .ai-workflow/PLAN.md and run ai-run-workers."
 
-# Block Model 1 from directly editing R/ or tests/ (Models 2 & 3's job)
+# Block Model 1 from editing source or test files directly (handled by Model 3 & Model 2)
 [[rule]]
 toolName = ["write_file", "replace"]
 argsPattern = '"file_path":"(?:R/|src/|tests/)'
