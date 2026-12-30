@@ -65,7 +65,7 @@ for ((i=1; i<=MAX_ITERS; i++)); do
 
   echo "[R Engine] Updating roxygen2 docs/NAMESPACE and running testthat..."
   set +e
-  TEST_OUTPUT=$(Rscript -e '
+    TEST_OUTPUT=$(Rscript - <<'RSCRIPT' 2>&1
     options(warn = 1)
     if (dir.exists("src") && length(list.files("src", pattern = "\\.(cpp|c)$")) > 0) {
       Rcpp::compileAttributes()
@@ -75,7 +75,8 @@ for ((i=1; i<=MAX_ITERS; i++)); do
     res <- testthat::test_local(stop_on_failure = FALSE, reporter = "summary")
     df <- as.data.frame(res)
     if (sum(df$failed) > 0 || sum(df$error) > 0) quit(status = 1)
-  ' 2>&1)
+RSCRIPT
+)
   EXIT_CODE=$?
   set -e
 
@@ -89,6 +90,7 @@ for ((i=1; i<=MAX_ITERS; i++)); do
 $TEST_OUTPUT
 \`\`\`
 EOF
+
 
   if [[ $EXIT_CODE -eq 0 ]]; then
     echo "SUCCESS: All specification tests passed on iteration $i."
