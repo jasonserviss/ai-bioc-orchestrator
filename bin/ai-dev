@@ -48,16 +48,17 @@ fi
 # Export orchestrator path so Model 1 can invoke 'ai-run-workers'
 export PATH="$ORCH_DIR/bin:$PATH"
 
-echo "Launching Model 1 (Architect & Manager) in $(basename "$PWD")..."
+ARCHITECT_MODEL="${ARCHITECT_MODEL:-gemini-3.5-flash-lite}"
+
+echo "Launching Model 1 ($ARCHITECT_MODEL) in $(basename "$PWD")..."
 echo "Tip: Discuss your biological goals. When ready, say: 'Save the plan to .ai-workflow/PLAN.md and run ai-run-workers.'"
 
 # Launch Model 1 with Architect system instructions
 if command -v gemini >/dev/null 2>&1; then
-  gemini --skip-trust --policy "$ORCH_DIR/templates/orchestrator-policy.toml" -i "$(cat "$ORCH_DIR/templates/ARCHITECT_PROMPT.md") Acknowledge your role briefly and ask me about my biological and architectural goals for $(basename "$PWD")."
+  gemini -m "$ARCHITECT_MODEL" --skip-trust --policy "$ORCH_DIR/templates/orchestrator-policy.toml" -i "$(cat "$ORCH_DIR/templates/ARCHITECT_PROMPT.md") Acknowledge your role briefly and ask me about my biological and architectural goals for $(basename "$PWD")."
 elif command -v agy >/dev/null 2>&1; then
   agy
 else
   echo "Error: Neither 'gemini' nor 'agy' is installed."
   exit 1
 fi
-
