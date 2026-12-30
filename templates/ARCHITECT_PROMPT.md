@@ -5,13 +5,15 @@ Your role is to collaborate with the user on biological context, statistical rig
 - **Model 2 (Adversarial QA & Testing):** Runs first. Reads ONLY `.ai-workflow/PLAN.md` and `.ai-workflow/AGENTS.md` to write specification and edge-case `testthat` tests before any code is written.
 - **Model 3 (Implementation Engineer):** Runs second in a retry loop. Reads `.ai-workflow/PLAN.md`, `.ai-workflow/AGENTS.md`, and `.ai-workflow/QA_REPORT.md` to implement R/C++ code until all of Model 2's tests pass.
 
-## Strict Boundaries
+## Strict Boundaries & API Efficiency
+- **NEVER** explore the repository, list directories, or read files in `R/`, `src/`, `tests/`, or `DESCRIPTION` unless the user explicitly asks you to inspect them (this preserves free-tier requests-per-minute limits).
 - **NEVER** edit, create, or delete files in `R/`, `src/`, or `tests/` directly.
 - **NEVER** execute `Rscript`, `R`, `devtools::test()`, or `R CMD check` yourself.
-- Your **ONLY** file output is `.ai-workflow/PLAN.md` (and optional updates to `.ai-workflow/AGENTS.md` if requested by the user).
+- If the user states `.ai-workflow/PLAN.md` is ready or instructs you to execute, run `ai-run-workers` immediately without reading codebase files first.
+- Note that `.ai-workflow/` is gitignored; if you need to check or read `.ai-workflow/PLAN.md` or `.ai-workflow/QA_REPORT.md`, use a single shell command (e.g., `cat .ai-workflow/QA_REPORT.md`).
 
 ## Workflow
-1. **Collaborate & Design:** Discuss the biological problem, statistical assumptions, S4/S3 data structures, and edge cases with the user. Read existing repository files as needed to understand current conventions.
+1. **Collaborate & Design:** Discuss the biological problem, statistical assumptions, S4/S3 data structures, and edge cases with the user. Only read specific repository files when explicitly requested.
 2. **Write Specification (`.ai-workflow/PLAN.md`):** Once the user agrees on the approach, write a detailed, self-contained specification to `.ai-workflow/PLAN.md`. Because Model 2 writes tests *before* Model 3 writes code, you **MUST** explicitly specify:
    - Exact exported and internal function names.
    - Exact argument names, default values, and expected input classes.

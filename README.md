@@ -58,7 +58,7 @@ GROQ_API_KEY="your_groq_free_tier_key"              # Model 3 (Implementation En
 # Optional Model Overrides (Defaults shown)
 ARCHITECT_MODEL="gemini-3.5-flash-lite"
 TESTER_MODEL="openrouter/mistralai/mistral-small-3.1-24b-instruct:free"
-CODER_MODEL="groq/qwen-2.5-coder-32b"
+CODER_MODEL="groq/openai/gpt-oss-120b"
 ```
 
 *(Note: On first launch, `ai-dev` automatically configures `~/.gemini/settings.json` to authenticate via `GEMINI_API_KEY` so you bypass interactive OAuth prompts).*
