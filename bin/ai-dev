@@ -20,12 +20,16 @@ if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   exit 1
 fi
 
-# Auto-configure Antigravity CLI to use GEMINI_API_KEY (skips OAuth login prompt)
-if [[ -n "${GEMINI_API_KEY:-}" ]] && [[ ! -f "$HOME/.gemini/antigravity-cli/settings.json" ]]; then
-  mkdir -p "$HOME/.gemini/antigravity-cli"
-  cat <<EOF > "$HOME/.gemini/antigravity-cli/settings.json"
+# Auto-configure Gemini CLI to use GEMINI_API_KEY
+if [[ -n "${GEMINI_API_KEY:-}" ]] && [[ ! -f "$HOME/.gemini/settings.json" ]]; then
+  mkdir -p "$HOME/.gemini"
+  cat <<EOF > "$HOME/.gemini/settings.json"
 {
-  "modelProvider": "gemini"
+  "security": {
+    "auth": {
+      "selectedType": "gemini-api-key"
+    }
+  }
 }
 EOF
 fi
@@ -49,7 +53,7 @@ echo "Tip: Discuss your biological goals. When ready, say: 'Save the plan to .ai
 
 # Launch Model 1 with Architect system instructions
 if command -v gemini >/dev/null 2>&1; then
-  gemini -i "$(cat "$ORCH_DIR/templates/ARCHITECT_PROMPT.md") Acknowledge your role briefly and ask me about my biological and architectural goals for $(basename "$PWD")."
+  gemini --skip-trust --policy "$ORCH_DIR/templates/orchestrator-policy.toml" -i "$(cat "$ORCH_DIR/templates/ARCHITECT_PROMPT.md") Acknowledge your role briefly and ask me about my biological and architectural goals for $(basename "$PWD")."
 elif command -v agy >/dev/null 2>&1; then
   agy
 else
