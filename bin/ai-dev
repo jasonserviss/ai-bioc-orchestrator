@@ -49,10 +49,11 @@ echo "Tip: Discuss your biological goals. When ready, say: 'Save the plan to .ai
 
 # Launch Model 1 with Architect system instructions
 if command -v gemini >/dev/null 2>&1; then
-  gemini --system-prompt "$(cat "$ORCH_DIR/templates/ARCHITECT_PROMPT.md")"
+  gemini -i "$(cat "$ORCH_DIR/templates/ARCHITECT_PROMPT.md") Acknowledge your role briefly and ask me about my biological and architectural goals for $(basename "$PWD")."
 elif command -v agy >/dev/null 2>&1; then
   agy
 else
   echo "Error: Neither 'gemini' nor 'agy' is installed."
   exit 1
 fi
+
