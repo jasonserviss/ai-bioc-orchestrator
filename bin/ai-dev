@@ -1,64 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Resolve the directory where ai-bioc-orchestrator is installed
-ORCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+cd "$REPO_ROOT"
 
-# Load API keys from the central orchestrator .env file
-if [[ -f "$ORCH_DIR/.env" ]]; then
-  set -a
-  source "$ORCH_DIR/.env"
-  set +a
-else
-  echo "Error: $ORCH_DIR/.env not found. Copy .env.example to .env and add your free API keys."
-  exit 1
-fi
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TEMPLATE_DIR="$(cd "$SCRIPT_DIR/../templates" && pwd)"
 
-# Verify we are inside a Git repository
-if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  echo "Error: Run 'ai-dev' from inside a target Git repository."
-  exit 1
-fi
-
-# Auto-configure Gemini CLI to use GEMINI_API_KEY
-if [[ -n "${GEMINI_API_KEY:-}" ]] && [[ ! -f "$HOME/.gemini/settings.json" ]]; then
-  mkdir -p "$HOME/.gemini"
-  cat <<EOF > "$HOME/.gemini/settings.json"
-{
-  "security": {
-    "auth": {
-      "selectedType": "gemini-api-key"
-    }
-  }
-}
-EOF
-fi
-
-# Set up isolated workspace in target repo without modifying tracked .gitignore
 mkdir -p .ai-workflow
-EXCLUDE_FILE="$(git rev-parse --git-dir)/info/exclude"
-grep -qxF '.ai-workflow/' "$EXCLUDE_FILE" 2>/dev/null || echo '.ai-workflow/' >> "$EXCLUDE_FILE"
-grep -qxF '.aider*' "$EXCLUDE_FILE" 2>/dev/null || echo '.aider*' >> "$EXCLUDE_FILE"
+touch .ai-workflow/PLAN.md \
+      .ai-workflow/TEST_EXCEPTIONS.md \
+      .ai-workflow/ESCALATION.md \
+      .ai-workflow/LAST_DIAGNOSTICS.log
 
-# Copy default Bioconductor rules if target repo doesn't have custom ones
-if [[ ! -f ".ai-workflow/AGENTS.md" ]]; then
-  cp "$ORCH_DIR/templates/AGENTS.md" .ai-workflow/AGENTS.md
+# Ensure .ai-workflow/ and .aider* stay ignored locally without dirtying git
+EXCLUDE_FILE="$REPO_ROOT/.git/info/exclude"
+if [[ -f "$EXCLUDE_FILE" ]]; then
+  for pattern in ".ai-workflow/" ".aider*"; do
+    grep -qxF "$pattern" "$EXCLUDE_FILE" || echo "$pattern" >> "$EXCLUDE_FILE"
+  done
 fi
-
-# Export orchestrator path so Model 1 can invoke 'ai-run-workers'
-export PATH="$ORCH_DIR/bin:$PATH"
 
 ARCHITECT_MODEL="${ARCHITECT_MODEL:-gemini-3.5-flash-lite}"
 
-echo "Launching Model 1 ($ARCHITECT_MODEL) in $(basename "$PWD")..."
-echo "Tip: Discuss your biological goals. When ready, say: 'Save the plan to .ai-workflow/PLAN.md and run ai-run-workers.'"
-
-# Launch Model 1 with Architect system instructions
-if command -v gemini >/dev/null 2>&1; then
-  gemini -m "$ARCHITECT_MODEL" --skip-trust --policy "$ORCH_DIR/templates/orchestrator-policy.toml" -i "$(cat "$ORCH_DIR/templates/ARCHITECT_PROMPT.md") Acknowledge your role briefly and ask me about my biological and architectural goals for $(basename "$PWD")."
-elif command -v agy >/dev/null 2>&1; then
-  agy
-else
-  echo "Error: Neither 'gemini' nor 'agy' is installed."
-  exit 1
-fi
+exec gemini \
+  -i "$(cat "$TEMPLATE_DIR/ARCHITECT_PROMPT.md")" \
+  --policy "$TEMPLATE_DIR/orchestrator-policy.toml" \
+  --model "$ARCHITECT_MODEL"
