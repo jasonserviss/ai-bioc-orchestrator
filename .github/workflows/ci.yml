@@ -1,0 +1,36 @@
+name: ShellCheck & Secret Guard
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  lint-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify no .env secrets are tracked
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '\.env\.example$'; then
+            echo "ERROR: Tracked .env file detected. Remove it from git history."
+            exit 1
+          fi
+
+      - name: Verify executable permissions on bin/*
+        run: |
+          for script in bin/*; do
+            if [[ ! -x "$script" ]]; then
+              echo "ERROR: $script is not executable (run chmod +x $script)."
+              exit 1
+            fi
+          done
+
+      - name: Run ShellCheck on bin/*
+        uses: ludeeus/action-shellcheck@master
+        with:
+          scandir: './bin'
+          severity: warning

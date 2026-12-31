@@ -1,9 +1,15 @@
-# Local secrets (never commit)
+# Environment & API secrets (keep .env.example tracked)
 .env
-.env.local
+.env.*
+!.env.example
 
-# OS & editor clutter
-.DS_Store
-.Rhistory
-.RData
+# Local orchestrator & aider runtime state
+.ai-workflow/
 .aider*
+
+# macOS & editor artifacts
+.DS_Store
+*.swp
+*~
+.Rhistory
+.Rproj.user/
