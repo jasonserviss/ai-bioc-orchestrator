@@ -1,5 +1,11 @@
 # R / Bioconductor Engineering Standards (Agents 2 & 3)
 
+## 0. CRITICAL REPOSITORY BOUNDARY (ABSOLUTE RULE)
+* **Active Repository Only:** You may ONLY read, create, or modify files inside the active repository root directory from which the orchestrator was launched.
+* **Zero External Access:** You are **strictly forbidden** from accessing, altering, creating, or deleting any file or directory outside the active repository root (including `../`, `~/`, `/tmp`, system configs, or other repositories).
+* **No File Deletions:** Never delete files anywhere without explicit orchestrator rollback mechanisms.
+
+
 ## 1. Code Style & Formatting
 * **Line Width & Layout:** Keep every code line, comment, and roxygen line at **80 characters or fewer**. Wrap long calls neatly across lines at arguments, operators, or pipes rather than truncating awkwardly. Use 2-space indentation, `<-` for assignment, and match existing repository naming (`snake_case` or `camelCase`).
 * **Intent-Focused Comments:** Write clear comments directly above non-trivial code blocks explaining *what* the code is doing and *why*, so a human reviewer can easily follow the author's intent.
