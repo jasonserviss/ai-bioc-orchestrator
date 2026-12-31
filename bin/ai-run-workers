@@ -36,7 +36,7 @@ QA_FILE=".ai-workflow/QA_REPORT.md"
 
 # Model 2 = Adversarial QA & Testing | Model 3 = Implementation Engineer
 TESTER_MODEL="${TESTER_MODEL:-openrouter/openrouter/free}"
-CODER_MODEL="${CODER_MODEL:-groq/openai/gpt-oss-20b}"
+CODER_MODEL="${CODER_MODEL:-openrouter/openrouter/free}"
 
 if [[ ! -f "$PLAN_FILE" ]]; then
   echo "Error: $PLAN_FILE not found. Model 1 must write the plan first."
@@ -46,6 +46,17 @@ fi
 # Stream all terminal output to screen AND save a clean copy in .ai-workflow/
 LOG_FILE=".ai-workflow/WORKER_RUN.log"
 exec > >(tee "$LOG_FILE") 2>&1
+
+# Record starting commit and squash temporary WIP commits back to clean unstaged diff on exit
+START_COMMIT=$(git rev-parse HEAD)
+cleanup_wip() {
+  CURRENT_COMMIT=$(git rev-parse HEAD)
+  if [[ "$CURRENT_COMMIT" != "$START_COMMIT" ]]; then
+    git reset --soft "$START_COMMIT" >/dev/null 2>&1 || true
+    git reset HEAD >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup_wip EXIT
 
 # ==============================================================================
 # PHASE 1: MODEL 2 (TEST-FIRST SPECIFICATION & ADVERSARIAL QA)
@@ -97,7 +108,7 @@ for ((i=1; i<=MAX_ITERS; i++)); do
   echo "=========================================="
 
   echo "[Model 3 - Coder ($CODER_MODEL)] Implementing changes to satisfy spec & tests..."
-  READ_ARGS=(--read "$RULES_FILE" --read "$PLAN_FILE")
+  READ_ARGS=(--read "$RULES_FILE" --read "$PLAN_FILE" --read "tests/testthat/test-ai-spec.R")
   if [[ -s "$QA_FILE" ]]; then
     READ_ARGS+=(--read "$QA_FILE")
   fi
@@ -105,11 +116,10 @@ for ((i=1; i<=MAX_ITERS; i++)); do
   aider --model "$CODER_MODEL" \
     --yes-always \
     --no-auto-commits \
-    --no-auto-create \
     --no-gitignore \
     --map-tokens 0 \
     "${READ_ARGS[@]}" \
-    --message "Implement the R/C++ code changes specified in $PLAN_FILE. Obey $RULES_FILE. Add any required package dependencies to DESCRIPTION and use roxygen2 tags (@export, @importFrom) in R/ files. Do NOT edit NAMESPACE, man/*.Rd, or tests/." \
+    --message "Implement the R/C++ code changes specified in $PLAN_FILE. Obey $RULES_FILE. Fix any failing assertions shown in QA_REPORT.md and tests/testthat/test-ai-spec.R without modifying tests/. Add any required package dependencies to DESCRIPTION and use roxygen2 tags (@export, @importFrom) in R/ files. Do NOT edit NAMESPACE, man/*.Rd, or tests/." \
     "${TARGET_FILES[@]}"
 
   echo "[R Engine] Updating roxygen2 docs/NAMESPACE and running testthat..."
@@ -144,7 +154,9 @@ EOF
     echo "SUCCESS: All specification tests passed on iteration $i."
     exit 0
   else
-    echo "FAILED: Tests failed on iteration $i. Waiting 20s for API rate limits before retry..."
+    echo "FAILED: Tests failed on iteration $i. Saving WIP checkpoint and waiting 20s before retry..."
+    git add DESCRIPTION R/*.R man/*.Rd NAMESPACE 2>/dev/null || true
+    git commit -m "wip(ai-worker): iteration $i" --no-verify >/dev/null 2>&1 || true
     sleep 20
   fi
 done
