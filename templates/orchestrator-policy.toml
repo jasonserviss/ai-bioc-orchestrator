@@ -1,29 +1,51 @@
-# Allow Model 1 to execute the worker orchestrator
-[[rule]]
-toolName = "run_shell_command"
-commandPrefix = "ai-run-workers"
-decision = "allow"
-priority = 200
+# templates/orchestrator-policy.toml
+# Strict Read-Only Policy for Agent 1 (Architect / Manager)
 
-# Allow Model 1 to inspect repository state and diffs
-[[rule]]
-toolName = "run_shell_command"
-commandPrefix = ["git diff", "git status", "git log"]
-decision = "allow"
-priority = 200
+[sandbox]
+mode = "read-only"
 
-# Block Model 1 from running R or devtools directly (handled by ai-run-workers)
-[[rule]]
-toolName = "run_shell_command"
-commandPrefix = ["Rscript", "R "]
-decision = "deny"
-priority = 300
-denyMessage = "Model 1 must not run R or devtools directly. Write .ai-workflow/PLAN.md and run ai-run-workers."
+[tools]
+# Allow read-only inspection of the repository
+allow = [
+  "read_file",
+  "list_directory",
+  "search_files",
+  "glob"
+]
 
-# Block Model 1 from editing source or test files directly (handled by Model 3 & Model 2)
-[[rule]]
-toolName = ["write_file", "replace"]
-argsPattern = '"file_path":"(?:R/|src/|tests/)'
-decision = "deny"
-priority = 300
-denyMessage = "Model 1 must not edit R/, src/, or tests/ directly. Write specifications to .ai-workflow/PLAN.md and run ai-run-workers."
+# Explicitly block all direct file modifications by Agent 1
+deny = [
+  "write_file",
+  "edit_file",
+  "replace_in_file",
+  "delete_file",
+  "remove_file"
+]
+
+[shell]
+# Allow read-only git inspection and running the worker orchestrator
+allow_commands = [
+  "git status*",
+  "git diff*",
+  "git log*",
+  "ai-run-workers*",
+  "*/bin/ai-run-workers*",
+  "./bin/ai-run-workers*"
+]
+
+# Block Agent 1 from running R/devtools directly or altering files via shell
+deny_commands = [
+  "rm *",
+  "mv *",
+  "cp *",
+  "touch *",
+  "mkdir *",
+  "sed *",
+  "awk *",
+  "R *",
+  "Rscript *",
+  "git commit*",
+  "git push*",
+  "git checkout*",
+  "git reset*"
+]
