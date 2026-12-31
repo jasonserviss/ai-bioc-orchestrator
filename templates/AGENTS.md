@@ -1,8 +1,16 @@
-# R / Bioconductor Repository Conventions
-- **Style:** Follow Bioconductor coding standards (2-space indentation, `<-` for assignment, `snake_case` or `camelCase` consistent with existing package functions).
-- **Data Structures:** Respect Bioconductor S4 classes (`SummarizedExperiment`, `SingleCellExperiment`, `GRanges`, `Matrix::dgCMatrix`). Preserve `rownames`/`colnames` and `colData`/`rowData` metadata.
-- **Performance:** Vectorize R operations; avoid copying large sparse matrices into dense matrices (`as.matrix()`) unless explicitly required on small subsets.
-- **Testing (`testthat` edition 3):**
-  - Every statistical method must be tested against a synthetic null dataset (verifying uniform p-values / controlled false positives) and a positive control dataset.
-  - Test biological edge cases: empty/zero-count cells or features, single-sample inputs, `NA` values, and mismatched feature names.
-- Dependencies & Exports: Add any new required packages to DESCRIPTION (Imports or Suggests) and manage all exports and imports exclusively via roxygen2 tags (@export, @importFrom) in R/. Never edit NAMESPACE or man/*.Rd directly.
+# R / Bioconductor Engineering Standards (Agents 2 & 3)
+
+## 1. Code Style & Formatting
+* **Line Width & Layout:** Keep every code line, comment, and roxygen line at **80 characters or fewer**. Wrap long calls neatly across lines at arguments, operators, or pipes rather than truncating awkwardly. Use 2-space indentation, `<-` for assignment, and match existing repository naming (`snake_case` or `camelCase`).
+* **Intent-Focused Comments:** Write clear comments directly above non-trivial code blocks explaining *what* the code is doing and *why*, so a human reviewer can easily follow the author's intent.
+* **Explicit Namespacing:** Call external functions using `package::function()` syntax.
+* **Documentation & Namespace Management:** Write complete `roxygen2` blocks (`@title`, `@description`, `@param`, `@return`, plus `@export` for wrappers or `@keywords internal` for helpers) on every function. Record external calls via `#' @importFrom package function` in `R/<packagename>-package.R` and list packages alphabetically in `DESCRIPTION` (`Imports:` or `Suggests:`). Never edit `NAMESPACE` or `man/*.Rd` manually.
+
+## 2. Bioconductor Data Structures & Performance
+* **S4 & Matrix Integrity:** Respect core Bioconductor objects (`SummarizedExperiment`, `SingleCellExperiment`, `GRanges`, `Matrix::dgCMatrix`). Preserve `rownames`, `colnames`, `rowData`, and `colData` across transformations.
+* **Vectorization & Memory:** Vectorize operations in R and avoid coercing large sparse matrices with `as.matrix()` unless operating on small subsets.
+* **Minimal External Dependencies:** Avoid adding external packages unless they clearly improve readability or execution speed over base R.
+
+## 3. Testing & Diagnostic Rules
+* **Test Design (`testthat` v3):** Validate statistical routines with synthetic null data (checking false-positive control) and positive controls. Cover biological edge cases including zero-count rows/columns, single-sample inputs, `NA`s, and mismatched feature names.
+* **Full Diagnostic Logs:** Inspect the entire un-truncated `devtools::test()`, `R CMD check`, and `lintr` output in `.ai-workflow/LAST_DIAGNOSTICS.log` before modifying code or tests.
