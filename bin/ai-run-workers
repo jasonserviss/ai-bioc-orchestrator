@@ -105,6 +105,7 @@ for ((i=1; i<=MAX_ITERS; i++)); do
   aider --model "$CODER_MODEL" \
     --yes-always \
     --no-auto-commits \
+    --no-auto-create \
     --no-gitignore \
     --map-tokens 0 \
     "${READ_ARGS[@]}" \
