@@ -7,6 +7,16 @@ cd "$REPO_ROOT"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEMPLATE_DIR="$(cd "$SCRIPT_DIR/../templates" && pwd)"
 
+# Load global config first, then allow repo-local .env to override
+for env_file in "$HOME/.config/ai-bioc-orchestrator/.env" "$REPO_ROOT/.env"; do
+  if [[ -f "$env_file" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    source "$env_file"
+    set +a
+  fi
+done
+
 mkdir -p .ai-workflow
 touch .ai-workflow/PLAN.md \
       .ai-workflow/TEST_EXCEPTIONS.md \

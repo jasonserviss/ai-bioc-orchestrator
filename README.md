@@ -1,80 +1,93 @@
 # ai-bioc-orchestrator
 
-A portable, multi-model AI coding orchestrator for R/Bioconductor packages. Uses independent models with isolated context windows for architectural/biological planning (**Model 1**), test-first adversarial QA (**Model 2**), and iterative R/C++ implementation (**Model 3**).
-
-## Architecture & Workflow
-
-1. **Model 1 — Architect & Manager (Interactive):** Collaborates with you on biological context, statistical rigor, and R/Bioconductor package design, then writes a self-contained specification to `.ai-workflow/PLAN.md`. Blocked via policy from editing `R/`, `src/`, or `tests/` or running `Rscript` directly.
-2. **Model 2 — Adversarial QA & Testing (Test-First):** Invoked first by `ai-run-workers`. Reads **only** `.ai-workflow/PLAN.md` and `.ai-workflow/AGENTS.md` (never seeing implementation code) to write specification and edge-case `testthat` tests in `tests/testthat/test-ai-spec.R`.
-3. **Model 3 — Implementation Engineer (Iterative Loop):** Invoked second in a bounded retry loop (`max_iters = 3`). Reads `.ai-workflow/PLAN.md`, `.ai-workflow/AGENTS.md`, and `.ai-workflow/QA_REPORT.md` to implement R/C++ code in `R/` and `src/` until all of Model 2's tests pass.
-
-All temporary workflow files live inside `.ai-workflow/` and are automatically added to `.git/info/exclude` in the target repository so your package's tracked `.gitignore` and commit history remain clean.
+A multi-agent, test-driven AI coding orchestrator engineered specifically for **R and Bioconductor package development**. It enforces strict role isolation, top-down wrapper/helper decomposition, two-stage `testthat` validation, programmatic file-scope guards, and pluggable model routing across local hardware, HPC nodes, and enterprise APIs.
 
 ---
 
-## 1. Prerequisites
+## Architecture & Agent Roles
 
-- **R (>= 4.3)** with packages: `devtools`, `testthat`, `pkgload`, and `Rcpp` (optional)
-- **Gemini CLI** (Model 1): `npm install -g @google/gemini-cli` (requires Node.js >= 20)
-- **Aider** (Worker file-editing engine for Models 2 & 3): `pipx install aider-chat` (or `uv tool install aider-chat`)
+`ai-bioc-orchestrator` coordinates three independent agents via disk artifacts inside `.ai-workflow/` (ignored locally via `.git/info/exclude`):
 
----
-
-## 2. Installation on a New Machine
-
-Clone this repository into `~/GitHub` and add `bin/` to your `$PATH`:
-
-```bash
-mkdir -p ~/GitHub
-git clone https://github.com<jasonserviss>/ai-bioc-orchestrator.git ~/GitHub/ai-bioc-orchestrator
-chmod +x ~/GitHub/ai-bioc-orchestrator/bin/*
-```
-
-Add the `bin/` directory to your shell profile (`~/.zshrc` on macOS or `~/.bashrc` on Linux):
-
-```bash
-echo 'export PATH="HOME/GitHub/ai-bioc-orchestrator/bin:PATH"' >> ~/.zshrc
-source ~/.zshrc
-```
+1. **Agent 1 — Principal Bioinformatics Architect (`ai-dev`)**
+   * **Permissions:** Strictly **read-only** across the active repository (`templates/orchestrator-policy.toml`). Cannot modify `R/`, `src/`, `tests/`, or `DESCRIPTION`.
+   * **Responsibilities:** Collaborates with you to define biological/functional goals, decomposes features into token-budgeted sequential tasks (`### TASK N`) in `.ai-workflow/PLAN.md` without writing implementation code, audits completed tasks, approves/denies test exceptions, and diagnoses stalled tasks.
+2. **Agent 2 — Adversarial QA & Test Engineer (`ai-run-workers`)**
+   * **Permissions:** Read-only across repo; may create/edit **only** `tests/testthat/test_*.R`, `DESCRIPTION` (`Suggests:`/`Imports:`), `R/<pkg>-package.R` (`@importFrom`), and `.ai-workflow/TEST_EXCEPTIONS.md` (during exception proposals). Zero file deletions allowed.
+   * **Responsibilities:** Writes `testthat` unit tests in two stages—**Stage 2A (Happy Path)** first, followed by **Stage 2B (Adversarial Edge Cases)** once core functionality passes.
+3. **Agent 3 — Principal R & C++ Implementation Engineer (`ai-run-workers`)**
+   * **Permissions:** Read-only across repo; may create/edit **only** `R/*.R`, `src/*.cpp` (when C++ is specified), `vignettes/*.Rmd` / `README.Rmd` (when requested), `DESCRIPTION`, and `R/<pkg>-package.R`. Strictly blocked from editing `tests/`.
+   * **Responsibilities:** Implements top-down exported wrapper functions with collision-free internal helpers (`roxygen2`-documented, `<= 80` chars/line, `pkg::fun()` namespacing) in **Stage 3A (Goal-First)** and hardens edge cases in **Stage 3B**.
 
 ---
 
-## 3. Configure API Keys & Models
+## Quick Start
 
-Copy `.env.example` to `.env` inside `~/GitHub/ai-bioc-orchestrator/` and add your free-tier API keys:
-
-```bash
-cp ~/GitHub/ai-bioc-orchestrator/.env.example ~/GitHub/ai-bioc-orchestrator/.env
-```
-
-Edit `.env` with your keys (and optional model overrides):
+### 1. Installation & PATH Setup
+Clone the repository and add `bin/` to your shell `PATH` (e.g., in `~/.zshrc`):
 
 ```bash
-# Required API Keys (Free Tiers)
-GEMINI_API_KEY="your_google_ai_studio_free_key"     # Model 1 (Architect & Manager)
-OPENROUTER_API_KEY="your_openrouter_free_tier_key"  # Model 2 (Test-First QA)
-GROQ_API_KEY="your_groq_free_tier_key"              # Model 3 (Implementation Engineer)
-
-# Optional Model Overrides (Defaults shown)
-ARCHITECT_MODEL="gemini-3.5-flash-lite"
-TESTER_MODEL="openrouter/mistralai/mistral-small-3.1-24b-instruct:free"
-CODER_MODEL="groq/openai/gpt-oss-20b"
+git clone git@github.com:jasonserviss/ai-bioc-orchestrator.git ~/GitHub/ai-bioc-orchestrator
+export PATH="HOME/GitHub/ai-bioc-orchestrator/bin:PATH"
 ```
 
-*(Note: On first launch, `ai-dev` automatically configures `~/.gemini/settings.json` to authenticate via `GEMINI_API_KEY` so you bypass interactive OAuth prompts).*
+### 2. Configure Model Routing (`.env`)
+Copy `.env.example` to either a global default (`~/.config/ai-bioc-orchestrator/.env`) or a repository-specific override (`<repo>/.env`). Repo-local `.env` settings take precedence over global settings.
+
+```bash
+mkdir -p ~/.config/ai-bioc-orchestrator
+cp ~/GitHub/ai-bioc-orchestrator/.env.example ~/.config/ai-bioc-orchestrator/.env
+```
+
+Supported profiles in `.env.example` include:
+* **Lightweight Dev:** Gemini CLI + free-tier OpenRouter models (ideal for 16 GB RAM laptops).
+* **Hybrid Local QA:** Local Ollama (`qwen2.5-coder:7b`) for Agent 2 + cloud models for Agents 1 & 3.
+* **Enterprise Zero-Data-Retention (ZDR):** Paid Vertex AI / Bedrock / Anthropic endpoints for proprietary bioinformatics workflows.
+* **HPC GPU Node / High-RAM Workstation:** SSH-forwarded `vLLM` or local `32B` Ollama models.
 
 ---
 
-## 4. Usage
+## Usage Workflow
 
-Navigate to any local R/Bioconductor package repository and launch Model 1:
+### Step 1: Plan the Blueprint (`ai-dev`)
+Launch Agent 1 from the root of any R/Bioconductor package repository:
 
 ```bash
-cd ~/GitHub/your-r-package
+cd ~/GitHub/YourBiocPackage
 ai-dev
 ```
 
-1. **Plan:** Discuss your biological goals, statistical assumptions, S4/S3 structures, and exact function signatures with Model 1.
-2. **Execute:** When ready, tell Model 1:
-   > *"Save the plan to `.ai-workflow/PLAN.md` and run `ai-run-workers`."*
-3. **Review:** Model 1 executes `ai-run-workers` (Model 2 writes tests first -> Model 3 implements code -> `testthat` runs up to 3 iterations), inspects `.ai-workflow/QA_REPORT.md` and `git diff`, and reports back on biological and statistical validity.
+Discuss the feature with Agent 1 until `.ai-workflow/PLAN.md` contains a clean sequence of token-budgeted `### TASK N` blocks, then exit `ai-dev`.
+
+### Step 2: Execute the Worker Pipeline (`ai-run-workers`)
+Run the sequential multi-stage worker loop:
+
+```bash
+ai-run-workers [OPTIONS]
+```
+
+#### CLI Flags
+
+| Flag | Description |
+| :--- | :--- |
+| `--mode <full\|code-only\|test-only>` | **`full`** (default): Runs Stage 2A -> 3A -> 2B -> 3B -> Manager Audit.<br>**`code-only`**: Runs Agent 3 + Manager Audit only (for `README.Rmd`, vignettes, or docs).<br>**`test-only`**: Runs Agent 2 + Manager Audit only. |
+| `--resume` | Skips tasks already recorded in `.ai-workflow/COMPLETED_TASKS.txt` and resumes from the next pending task. |
+| `--extra-retries <N>` | Adds `<N>` extra retry attempts on top of the default 3 attempts (useful after reviewing an escalation). |
+
+#### Example Commands
+```bash
+# Run full test-driven implementation for all tasks in PLAN.md
+ai-run-workers
+
+# Resume after a manager escalation and grant 3 additional retries
+ai-run-workers --resume --extra-retries 3
+
+# Run documentation/vignette-only tasks without generating unit tests
+ai-run-workers --mode code-only
+```
+
+---
+
+## Diagnostics, Test Exceptions & Escalations
+* **Un-truncated Diagnostics (`.ai-workflow/LAST_DIAGNOSTICS.log`):** Captures complete `Rcpp::compileAttributes()`, `roxygen2::roxygenise()`, `devtools::test()`, and `lintr` (80-character line limit) output on every run.
+* **Audited Test Exceptions (`.ai-workflow/TEST_EXCEPTIONS.md`):** If an edge-case test conflicts with a unit's primary goal, Agent 2 must log the initial test, modified test, implementation code, and goal-preservation justification for Agent 1's approval.
+* **Failure Escalation (`.ai-workflow/ESCALATION.md`):** If a task exhausts its retry budget or fails Agent 1's completion audit, `ai-run-workers` halts immediately without advancing to subsequent tasks and outputs Agent 1's root-cause diagnosis.
