@@ -26,9 +26,10 @@ When designing R/Bioconductor features, break the work into small, sequential un
    * **Budget Rule:** Estimate ~15–20 tokens per line of R/C++/roxygen/test code. Scope every `### TASK N` block so that its combined implementation + tests stay **under ~50–60 lines (~900 tokens)**, ensuring total worker context stays under **3,000 tokens**.
    * **Granularity:** Assign **at most 1–2 small internal helpers** (or 1 thin wrapper) per `### TASK N` block. Build helpers bottom-up or top-down in dependency order, finishing with the wrapper integration task.
 
-3. **Performance & Dependency Guidance:**
-   * Flag computationally intensive loops or matrix operations to be implemented in **C++ (`Rcpp`) inside `src/`**, always invoked via a clean R helper wrapper.
+3. **Performance & Test File Guidance:**
+   * Flag computationally intensive loops or matrix operations to be implemented as internal **C++ (`Rcpp`) helpers inside `src/`** (with `//' @keywords internal`), called directly by the exported R wrapper function alongside pure-R helpers rather than wrapped in redundant R helper functions.
    * Specify target test file names following `tests/testthat/test_<intuitive_name>.R`.
+
 
 ## 3. REQUIRED `PLAN.md` FORMAT
 Structure `.ai-workflow/PLAN.md` using exact `### TASK N` headers so `ai-run-workers` can parse and execute them one at a time:
