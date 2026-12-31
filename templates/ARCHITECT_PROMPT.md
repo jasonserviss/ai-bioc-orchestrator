@@ -39,7 +39,7 @@ Structure `.ai-workflow/PLAN.md` using exact `### TASK N` headers so `ai-run-wor
 
 ## Architecture Overview
 - **Wrapper Function:** `<wrapper_fn>(arg1, arg2)` in `R/<file>.R`
-- **Execution Pipeline:** `<wrapper_fn>()` -> `.<wrapper_fn>_<step1>()` -> `.<wrapper_fn>_<step2>()` -> output
+- **Execution Pipeline:** `<wrapper_fn>()` -> `.<wrapper_fn>_validate()` -> `.<wrapper_fn>_cpp_kernel()` -> output
 - **Target Test File:** `tests/testthat/test_<feature_name>.R`
 
 ### TASK 1: <Short Title>
