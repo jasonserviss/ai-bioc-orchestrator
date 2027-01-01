@@ -71,8 +71,9 @@ AIDER_COMMON_ARGS=(
 run_aider_step() {
   local role_label="$1"
   shift
-  if ! aider --timeout 180 --edit-format diff --no-suggest-shell-commands --no-browser \
-    --no-gitignore --yes --no-auto-commits --map-tokens 0 "$@" >> "$RUN_LOG" 2>&1; then
+    if ! aider "${AIDER_COMMON_ARGS[@]}" --timeout 180 \
+    --edit-format diff --no-suggest-shell-commands --no-browser \
+    --map-tokens 0 "$@" >> "$RUN_LOG" 2>&1; then
     echo "[ERROR] $role_label API/CLI call failed. Last errors from WORKER_RUN.log:"
     grep -iE "error|exception|rate-limit|badrequest|notfound" "$RUN_LOG" | tail -n 8 || tail -n 15 "$RUN_LOG"
     return 1
@@ -98,6 +99,7 @@ enforce_scope() {
   changed_files=$(git status --porcelain | awk '{print $2}')
   for f in $changed_files; do
     [[ "$f" == .ai-workflow/* ]] && continue
+    [[ "$f" == .aider* ]] && continue
 
     if [[ "$role" == "agent2" ]]; then
       if [[ "$f" =~ ^tests/testthat/test_[^/]+\.R$ ]] || \
