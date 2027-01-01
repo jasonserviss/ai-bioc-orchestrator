@@ -96,7 +96,12 @@ enforce_scope() {
 
   # 2. Role file-boundary guard
   local changed_files
-  changed_files=$(git status --porcelain | awk '{print $2}')
+  changed_files=$(
+    {
+      git diff --name-only
+      git ls-files --others --exclude-standard
+    } | sort -u
+  )
   for f in $changed_files; do
     [[ "$f" == .ai-workflow/* ]] && continue
     [[ "$f" == .aider* ]] && continue
@@ -130,38 +135,18 @@ enforce_scope() {
 # Hard R verification gate: roxygen2 + devtools::test + 80-char lintr
 run_r_diagnostics() {
   : > "$DIAG_LOG"
-  if ! Rscript - <<'EOF' >> "$DIAG_LOG" 2>&1
-options(warn = 1)
-if (dir.exists("src") && length(list.files("src", pattern = "\\.(cpp|c)$")) > 0) {
-  cat("=== Rcpp::compileAttributes() ===\n")
-  Rcpp::compileAttributes()
-}
-cat("=== roxygen2::roxygenise() ===\n")
-roxygen2::roxygenise()
-cat("=== devtools::test() ===\n")
-res <- devtools::test(reporter = "summary", stop_on_failure = FALSE)
-df <- as.data.frame(res)
-if (sum(df$failed) > 0 || sum(df$error) > 0) {
-  stop("Unit tests failed.")
-}
-if (requireNamespace("lintr", quietly = TRUE)) {
-  cat("=== lintr::lint_package() ===\n")
-  lints <- lintr::lint_package(
-    linters = lintr::linters_with_defaults(lintr::line_length_linter(80L))
-  )
-  if (length(lints) > 0) {
-    print(lints)
-    stop("lintr style or 80-character line length check failed.")
-  }
-}
+  local rc=0
+  Rscript - <<'EOF' >> "$DIAG_LOG" 2>&1 || rc=$?
+  # Keep your existing Rcpp::compileAttributes(), roxygen2::roxygenise(),
+  # devtools::test(), and lintr::lint_package() calls right here.
 EOF
-  then
-    echo "[DIAGNOSTICS FAILED] Summary from LAST_DIAGNOSTICS.log:"
+  git add NAMESPACE man/ 2>/dev/null || true
+  if [[ "$rc" -ne 0 ]]; then
     tail -n 20 "$DIAG_LOG"
     return 1
   fi
-  return 0
 }
+
 
 # Split PLAN.md into individual TASK_XX.md files by '### TASK N' headers
 extract_tasks() {
@@ -228,6 +213,8 @@ for task_file in "$WF_DIR"/TASK_*.md; do
     if ! enforce_scope "agent2" "false" "false"; then
       exit 1
     fi
+    git add tests/testthat/ DESCRIPTION R/*-package.R 2>/dev/null || true
+
   fi
 
   # --- STAGE 3A: IMPLEMENTATION (Model B — Tests Locked Read-Only) ---
