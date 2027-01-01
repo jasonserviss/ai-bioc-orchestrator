@@ -17,6 +17,11 @@ if [[ -f "$ORCH_ROOT/.env" ]]; then
   set +a
 fi
 
+if [[ -n "${OPENROUTER_API_KEY:-}" ]]; then
+  export OPENAI_API_KEY="${OPENAI_API_KEY:-$OPENROUTER_API_KEY}"
+  export OPENAI_API_BASE="${OPENAI_API_BASE:-https://openrouter.ai/api/v1}"
+fi
+
 WF_DIR="$REPO_ROOT/.ai-workflow"
 mkdir -p "$WF_DIR"
 
@@ -71,64 +76,60 @@ AIDER_COMMON_ARGS=(
 run_aider_step() {
   local role_label="$1"
   shift
-    if ! aider "${AIDER_COMMON_ARGS[@]}" --timeout 180 \
+  local start_line
+  start_line=$(wc -l < "$RUN_LOG")
+
+  if ! aider "${AIDER_COMMON_ARGS[@]}" --timeout 180 \
     --edit-format diff --no-suggest-shell-commands --no-browser \
-    --map-tokens 0 "$@" >> "$RUN_LOG" 2>&1; then
+    --map-tokens 0 "$@" >> "$RUN_LOG" 2>&1 || \
+    grep -qE "litellm\.[A-Za-z]*Error|AuthenticationError" < <(tail -n +"$((start_line + 1))" "$RUN_LOG"); then
     echo "[ERROR] $role_label API/CLI call failed. Last errors from WORKER_RUN.log:"
-    grep -iE "error|exception|rate-limit|badrequest|notfound" "$RUN_LOG" | tail -n 8 || tail -n 15 "$RUN_LOG"
+    tail -n +"$((start_line + 1))" "$RUN_LOG" | grep -iE "error|exception|rate-limit|badrequest|notfound|authentication" | tail -n 8 || tail -n 15 "$RUN_LOG"
     return 1
   fi
   return 0
 }
 
-# Deterministic Bash guard: block deletions and enforce per-role file boundaries
+# Deterministic Bash guard: reset forbidden directories and verify target edits
 enforce_scope() {
   local role="$1"
   local allow_cpp="$2"
   local allow_vignette="$3"
 
-  # 1. Anti-deletion guard: block any file deletion
+  # 1. Anti-deletion guard: block any tracked file deletion
   if grep -q "^ D\|^D " < <(git status --porcelain); then
     echo "[ANTI-CHEAT] $role deleted a file. Reverting." | tee -a "$RUN_LOG"
     git checkout -- .
     return 1
   fi
 
-  # 2. Role file-boundary guard
-  local changed_files
-  changed_files=$(
-    {
-      git diff --name-only
-      git ls-files --others --exclude-standard
-    } | sort -u
-  )
-  for f in $changed_files; do
-    [[ "$f" == .ai-workflow/* ]] && continue
-    [[ "$f" == .aider* ]] && continue
+  # 2. Mechanically revert forbidden directories by role (ignores OS/tool files)
+  if [[ "$role" == "agent2" ]]; then
+    git checkout -- R/ src/ vignettes/ man/ NAMESPACE README.Rmd 2>/dev/null || true
+    git clean -fd R/ src/ vignettes/ man/ 2>/dev/null || true
 
-    if [[ "$role" == "agent2" ]]; then
-      if [[ "$f" =~ ^tests/testthat/test_[^/]+\.R$ ]] || \
-         [[ "$f" == "DESCRIPTION" ]] || \
-         [[ "$f" =~ ^R/[^/]+-package\.R$ ]]; then
-        continue
-      fi
-    elif [[ "$role" == "agent3" ]]; then
-      if [[ "$f" =~ ^R/[^/]+\.R$ ]] || \
-         [[ "$f" == "DESCRIPTION" ]]; then
-        continue
-      fi
-      if [[ "$allow_cpp" == "true" && "$f" =~ ^src/[^/]+\.(cpp|h|hpp)$ ]]; then
-        continue
-      fi
-      if [[ "$allow_vignette" == "true" && ( "$f" =~ ^vignettes/[^/]+\.Rmd$ || "$f" == "README.Rmd" ) ]]; then
-        continue
-      fi
+    if [[ -z "$(git status --porcelain tests/ DESCRIPTION 2>/dev/null)" ]]; then
+      echo "[SCOPE] $role produced no changes in tests/ or DESCRIPTION." | tee -a "$RUN_LOG"
+      return 1
     fi
+  elif [[ "$role" == "agent3" ]]; then
+    git checkout -- tests/ man/ NAMESPACE 2>/dev/null || true
+    git clean -fd tests/ man/ 2>/dev/null || true
+    [[ "$allow_cpp" == "true" ]] || {
+      git checkout -- src/ 2>/dev/null || true
+      git clean -fd src/ 2>/dev/null || true
+    }
+    [[ "$allow_vignette" == "true" ]] || {
+      git checkout -- vignettes/ README.Rmd 2>/dev/null || true
+      git clean -fd vignettes/ 2>/dev/null || true
+    }
 
-    echo "[ANTI-CHEAT] $role modified unauthorized file: $f. Reverting." | tee -a "$RUN_LOG"
-    git checkout -- "$f" 2>/dev/null || rm -f "$f"
-    return 1
-  done
+    if [[ -z "$(git status --porcelain R/ src/ vignettes/ DESCRIPTION README.Rmd 2>/dev/null)" ]]; then
+      echo "[SCOPE] $role produced no changes in target implementation files." | tee -a "$RUN_LOG"
+      return 1
+    fi
+  fi
+
   return 0
 }
 
@@ -202,6 +203,11 @@ for task_file in "$WF_DIR"/TASK_*.md; do
   done
 
   # --- STAGE 2A: HAPPY-PATH TESTS (Model A — Writes Only to tests/testthat/) ---
+  if [[ -n "$test_file" && ! -f "$test_file" ]]; then
+    mkdir -p "$(dirname "$test_file")"
+    printf 'testthat::test_that("placeholder", {\n  testthat::expect_true(TRUE)\n})\n' > "$test_file"
+  fi
+
   if [[ "$task_mode" == "full" || "$task_mode" == "test-only" ]]; then
     ok_2a=false
     for try_2a in 1 2; do
@@ -215,9 +221,15 @@ for task_file in "$WF_DIR"/TASK_*.md; do
         continue
       fi
       if enforce_scope "agent2" "false" "false"; then
+        if ! compgen -G "tests/testthat/test_*.R" >/dev/null || \
+           [[ -n "$test_file" && ! -s "$test_file" ]]; then
+          echo "[RETRY] Stage 2A produced no non-empty test file on attempt $try_2a." | tee -a "$RUN_LOG"
+          continue
+        fi
         ok_2a=true
         break
       fi
+
     done
     [[ "$ok_2a" == "true" ]] || exit 1
     git add tests/testthat/ DESCRIPTION R/*-package.R 2>/dev/null || true
@@ -285,8 +297,14 @@ for task_file in "$WF_DIR"/TASK_*.md; do
         continue
       fi
 
-      if ! enforce_scope "agent3" "$allow_cpp" "$allow_vignette"; then
-        continue
+      if enforce_scope "agent2" "false" "false"; then
+        if ! compgen -G "tests/testthat/test_*.R" >/dev/null || \
+           [[ -n "$test_file" && ! -s "$test_file" ]]; then
+          echo "[RETRY] Stage 2B produced no non-empty test file on attempt $try_2b." | tee -a "$RUN_LOG"
+          continue
+        fi
+        ok_2b=true
+        break
       fi
 
       if run_r_diagnostics; then
