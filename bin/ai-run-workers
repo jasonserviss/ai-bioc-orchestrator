@@ -195,22 +195,32 @@ for task_file in "$WF_DIR"/TASK_*.md; do
   while IFS= read -r f; do
     [[ -n "$f" ]] && target_files+=("$f")
   done < <(grep -oE "(R|src|vignettes)/[^[:space:]\`]+\.(R|cpp|Rmd)" "$WF_DIR/CURRENT_TASK.md" | sort -u || true)
+  
+  read_targets=()
+  for tf in "${target_files[@]}"; do
+    [[ -f "$tf" ]] && read_targets+=(--read "$tf")
+  done
 
   # --- STAGE 2A: HAPPY-PATH TESTS (Model A — Writes Only to tests/testthat/) ---
   if [[ "$task_mode" == "full" || "$task_mode" == "test-only" ]]; then
-    echo "[Stage 2A] Generating core unit tests ($TESTER_MODEL)..." | tee -a "$RUN_LOG"
-    if ! run_aider_step "Agent 2 (Tester)" \
-      --model "$TESTER_MODEL" \
-      --read "$WF_DIR/CURRENT_TASK.md" \
-      ${test_file:+--file "$test_file"} \
-      --message "Write concise testthat unit tests for the primary goal in CURRENT_TASK.md. Use <=80-char lines. Edit ONLY the test file."; then
-      exit 1
-    fi
-    if ! enforce_scope "agent2" "false" "false"; then
-      exit 1
-    fi
+    ok_2a=false
+    for try_2a in 1 2; do
+      echo "[Stage 2A] Generating core unit tests ($TESTER_MODEL) — Attempt $try_2a/2..." | tee -a "$RUN_LOG"
+      if ! run_aider_step "Agent 2 (Tester)" \
+        --model "$TESTER_MODEL" \
+        --read "$WF_DIR/CURRENT_TASK.md" \
+        "${read_targets[@]}" \
+        ${test_file:+--file "$test_file"} \
+        --message "Write concise testthat unit tests for the primary goal in CURRENT_TASK.md. Use <=80-char lines. NEVER create or edit R/, src/, or vignettes/ files—edit ONLY $test_file."; then
+        continue
+      fi
+      if enforce_scope "agent2" "false" "false"; then
+        ok_2a=true
+        break
+      fi
+    done
+    [[ "$ok_2a" == "true" ]] || exit 1
     git add tests/testthat/ DESCRIPTION R/*-package.R 2>/dev/null || true
-
   fi
 
   # --- STAGE 3A: IMPLEMENTATION (Model B — Tests Locked Read-Only) ---
@@ -251,17 +261,15 @@ for task_file in "$WF_DIR"/TASK_*.md; do
 
   # --- STAGE 2B & 3B: EDGE-CASE TESTS & HARDENING (Full Mode Only) ---
   if [[ "$task_mode" == "full" ]]; then
-    echo "[Stage 2B] Adding edge-case tests ($TESTER_MODEL)..." | tee -a "$RUN_LOG"
-    if ! run_aider_step "Agent 2 (Tester)" \
-      --model "$TESTER_MODEL" \
-      --read "$WF_DIR/CURRENT_TASK.md" \
-      ${test_file:+--file "$test_file"} \
-      --message "Add edge-case testthat tests (NA values, empty inputs, invalid arguments) for CURRENT_TASK.md. Use <=80-char lines."; then
-      exit 1
-    fi
-    if ! enforce_scope "agent2" "false" "false"; then
-      exit 1
-    fi
+    ok_2b=false
+    for try_2b in 1 2; do
+      echo "[Stage 2B] Tests ($TESTER_MODEL) try $try_2b/2..." | tee -a "$RUN_LOG"
+      run_aider_step "Agent 2" --model "$TESTER_MODEL" --read "$WF_DIR/CURRENT_TASK.md" \
+        "${read_targets[@]}" ${test_file:+--file "$test_file"} \
+        --message "Edit ONLY $test_file. Write <=80-char testthat tests for CURRENT_TASK.md." || continue
+      enforce_scope "agent2" "false" "false" && { ok_2b=true; break; }
+    done
+    [[ "$ok_2b" == "true" ]] || exit 1
     git add tests/testthat/ DESCRIPTION R/*-package.R 2>/dev/null || true
 
     passed_3b=false
