@@ -13,6 +13,11 @@ priority = 200
 deny_message = "Agent 1 may only write inside .ai-workflow/."
 
 [[rule]]
+toolName = ["read_file", "list_directory", "search_files", "glob"]
+decision = "allow"
+priority = 100
+
+[[rule]]
 toolName = "run_shell_command"
 commandPrefix = [
   "ai-run-workers",
@@ -21,6 +26,7 @@ commandPrefix = [
   "while ",
   "git status",
   "git diff",
+  "git --no-pager diff",
   "git log"
 ]
 decision = "allow"

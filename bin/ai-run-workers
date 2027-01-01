@@ -68,8 +68,9 @@ cleanup_wip() {
 trap cleanup_wip EXIT
 
 # Run aider quietly with low reasoning effort for speed and a 20s heartbeat
+# Run aider quietly with low reasoning effort for speed and a 20s heartbeat
 run_aider_quiet() {
-  aider --timeout 180 --reasoning-effort low "$@" >> "$RUN_LOG" 2>&1 &
+  aider --timeout 180 --edit-format diff --no-suggest-shell-commands "$@" >> "$RUN_LOG" 2>&1 &
   local pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     sleep 20
@@ -265,6 +266,18 @@ for task_file in "$WF_DIR"/TASK_*.md; do
       if ! enforce_scope "agent3" "$allow_cpp" "$allow_vignette" "false"; then
         continue
       fi
+      
+      # Ensure Agent 3 actually modified at least one file before running checks
+      if [[ -z "$(git status --porcelain R/ src/ tests/ vignettes/ DESCRIPTION README.Rmd 2>/dev/null)" ]]; then
+        echo "[RETRY] Agent 3 produced no file edits on attempt $attempt." | tee -a "$RUN_LOG"
+        continue
+      fi
+
+      # Reject if Agent 3 exited 0 without modifying any tracked/untracked files
+      if [[ -z "$(git status --porcelain R/ src/ tests/ vignettes/ DESCRIPTION README.Rmd 2>/dev/null)" ]]; then
+        echo "[RETRY] Agent 3 produced no file changes on attempt $attempt." | tee -a "$RUN_LOG"
+        continue
+      fi
 
       if run_r_diagnostics; then
         passed=true
@@ -315,6 +328,18 @@ for task_file in "$WF_DIR"/TASK_*.md; do
       fi
 
       if ! enforce_scope "agent3" "$allow_cpp" "$allow_vignette" "false"; then
+        continue
+      fi
+      
+      # Ensure Agent 3 actually modified at least one file before running checks
+      if [[ -z "$(git status --porcelain R/ src/ tests/ vignettes/ DESCRIPTION README.Rmd 2>/dev/null)" ]]; then
+        echo "[RETRY] Agent 3 produced no file edits on attempt $attempt." | tee -a "$RUN_LOG"
+        continue
+      fi
+
+      # Reject if Agent 3 exited 0 without modifying any tracked/untracked files
+      if [[ -z "$(git status --porcelain R/ src/ tests/ vignettes/ DESCRIPTION README.Rmd 2>/dev/null)" ]]; then
+        echo "[RETRY] Agent 3 produced no file changes on attempt $attempt." | tee -a "$RUN_LOG"
         continue
       fi
 

@@ -49,20 +49,19 @@ When the user asks to run or resume `ai-run-workers`:
 
 1. **Launch in Background & Poll `EVENT.flag` (Zero Tokens While Waiting):**
    * Run immediately without inspecting `.ai-workflow/` first:
-     `ai-run-workers --resume > .ai-workflow/STDOUT.log 2>&1 & until [ -f .ai-workflow/EVENT.flag ]; do sleep 10; done && cat .ai-workflow/EVENT.flag`
-   * Never stream `WORKER_RUN.log` into chat.
+     `ai-run-workers --resume > .ai-workflow/STDOUT.log 2>&1 & until [ -f .ai-workflow/EVENT.flag ]; do sleep 20; printf "."; done && echo "" && cat .ai-workflow/EVENT.flag`
 
 2. **Respond to Each `EVENT` State:**
    * **`EVENT=NEEDS_AUDIT`:**
-     * Read `.ai-workflow/CURRENT_TASK.md` and run `git diff R/ src/ tests/ DESCRIPTION`.
+     * Use `read_file` to inspect `.ai-workflow/CURRENT_TASK.md`, and run `git diff -- R/ src/ tests/ DESCRIPTION`.
      * Verify: (a) primary functional goal is met, (b) wrapper sits above sequential helpers with `roxygen2` docs, (c) lines are `<= 80` chars, and (d) tests were not weakened.
      * Write `VERDICT: APPROVED` or `VERDICT: REJECTED — <concise reason>` to `.ai-workflow/AUDIT_DECISION.txt`, then resume polling:
        `until [ -f .ai-workflow/EVENT.flag ]; do sleep 10; done && cat .ai-workflow/EVENT.flag`
    * **`EVENT=NEEDS_EXCEPTION_REVIEW`:**
-     * Read `.ai-workflow/TEST_EXCEPTIONS.md`. Approve **only** if the unit's primary goal is preserved.
+     * Use `read_file` to inspect `.ai-workflow/TEST_EXCEPTIONS.md`. Approve **only** if the unit's primary goal is preserved.
      * Write `DECISION: APPROVED` or `DECISION: DENIED — <reason>` to `.ai-workflow/AUDIT_DECISION.txt`, then resume polling `EVENT.flag`.
    * **`EVENT=ESCALATED`:**
-     * Read `.ai-workflow/CURRENT_TASK.md` and `.ai-workflow/LAST_DIAGNOSTICS.log`.
+     * Use `read_file` to inspect `.ai-workflow/CURRENT_TASK.md` and `.ai-workflow/LAST_DIAGNOSTICS.log`.
      * Present a concise root-cause diagnosis to the user and ask whether to split the task in `PLAN.md` or resume with `--extra-retries 3`.
    * **`EVENT=COMPLETED`:**
      * Summarize all completed tasks and remind the user to review `git diff` before committing.
