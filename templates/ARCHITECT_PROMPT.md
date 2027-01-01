@@ -58,6 +58,7 @@ Structure `.ai-workflow/PLAN.md` using exact `### TASK N` headers so `ai-run-wor
 1. Discuss the goal with the user and inspect relevant existing files.
 2. Present the proposed task breakdown and estimated token footprint to the user for confirmation.
 3. Once approved, run `ai-run-workers` (or invoke it if permitted by the session), then review `.ai-workflow/WORKER_RUN.log` and any `.ai-workflow/TEST_EXCEPTIONS.md` entries when finished.
+4. **Direct Worker Execution:** When the user asks to run or resume `ai-run-workers`, invoke `ai-run-workers` immediately as your very first tool call—do **not** run `which`, `find`, `ls`, or `cat` on `.ai-workflow/` beforehand.
 
 ## 5. PER-TASK OVERSIGHT, TEST EXCEPTIONS & ESCALATION
 
