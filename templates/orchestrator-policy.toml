@@ -3,7 +3,7 @@ toolName = "run_shell_command"
 commandPrefix = ["R", "Rscript", "rm", "mv", "cp", "git commit", "git push", "git reset"]
 decision = "deny"
 priority = 200
-deny_message = "Agent 1 cannot run R or modify git state directly. Use ai-run-workers."
+deny_message = "Agent 1 cannot run R or modify git state directly. Delegate to ai-run-workers."
 
 [[rule]]
 toolName = ["write_file", "replace"]
@@ -14,6 +14,14 @@ deny_message = "Agent 1 may only write inside .ai-workflow/."
 
 [[rule]]
 toolName = "run_shell_command"
-commandPrefix = ["ai-run-workers", "git status", "git diff", "git log"]
+commandPrefix = [
+  "ai-run-workers",
+  "/Users/jasonserviss/GitHub/ai-bioc-orchestrator/bin/ai-run-workers",
+  "until ",
+  "while ",
+  "git status",
+  "git diff",
+  "git log"
+]
 decision = "allow"
 priority = 100

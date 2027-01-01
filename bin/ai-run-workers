@@ -44,17 +44,19 @@ while [[ $# -gt 0 ]]; do
 done
 
 TOTAL_RETRIES=$((MAX_RETRIES + EXTRA_RETRIES))
-ARCHITECT_MODEL="${ARCHITECT_MODEL:-gemini-3.5-flash-lite}"
 TESTER_MODEL="${TESTER_MODEL:-openrouter/recursive/flint-v1.1:free}"
 CODER_MODEL="${CODER_MODEL:-openrouter/z-ai/glm-5.3:free}"
 
 COMPLETED_FILE="$WF_DIR/COMPLETED_TASKS.txt"
 DIAG_LOG="$WF_DIR/LAST_DIAGNOSTICS.log"
 RUN_LOG="$WF_DIR/WORKER_RUN.log"
+EVENT_FILE="$WF_DIR/EVENT.flag"
+DECISION_FILE="$WF_DIR/AUDIT_DECISION.txt"
 touch "$COMPLETED_FILE" "$DIAG_LOG" "$RUN_LOG"
+rm -f "$EVENT_FILE" "$DECISION_FILE"
 
 # ==============================================================================
-# 3. HELPER FUNCTIONS (WIP CLEANUP, AIDER HEARTBEAT, SCOPE & R DIAGNOSTICS)
+# 3. HELPER FUNCTIONS (WIP CLEANUP, AIDER RUNNER, SCOPE, R CHECKS & HANDSHAKE)
 # ==============================================================================
 
 # Squash temporary WIP checkpoints back to working tree on exit
@@ -65,8 +67,7 @@ cleanup_wip() {
 }
 trap cleanup_wip EXIT
 
-# Run aider quietly (logging full output to WORKER_RUN.log) with low reasoning
-# effort for speed and a 20s heartbeat to prevent parent CLI silence timeouts
+# Run aider quietly with low reasoning effort for speed and a 20s heartbeat
 run_aider_quiet() {
   aider --timeout 180 --reasoning-effort low "$@" >> "$RUN_LOG" 2>&1 &
   local pid=$!
@@ -76,6 +77,21 @@ run_aider_quiet() {
   done
   printf "\n"
   wait "$pid"
+}
+
+# Pause worker loop and signal Agent 1 via EVENT.flag (zero-token wait)
+wait_for_manager() {
+  local event_type="$1" # NEEDS_AUDIT | NEEDS_EXCEPTION_REVIEW
+  rm -f "$DECISION_FILE"
+  printf "EVENT=%s\nTASK=%s\n" "$event_type" "$task_header" > "$EVENT_FILE"
+  echo "[WAITING] Signaled Agent 1 ($event_type) via EVENT.flag..." | tee -a "$RUN_LOG"
+
+  while [[ ! -s "$DECISION_FILE" ]]; do
+    sleep 5
+  done
+
+  rm -f "$EVENT_FILE"
+  cat "$DECISION_FILE"
 }
 
 # Verify the active agent only modified files allowed by its role permissions
@@ -108,9 +124,7 @@ enforce_scope() {
       fi
     elif [[ "$role" == "agent3" ]]; then
       if [[ "$f" =~ ^R/[^/]+\.R$ ]] || \
-         [[ "$f" == "DESCRIPTION" ]] || \
-         [[ "$f" == "NAMESPACE" ]] || \
-         [[ "$f" =~ ^man/[^/]+\.Rd$ ]]; then
+         [[ "$f" == "DESCRIPTION" ]]; then
         continue
       fi
       if [[ "$allow_cpp" == "true" && "$f" =~ ^src/[^/]+\.(cpp|h|hpp)$ ]]; then
@@ -175,32 +189,6 @@ for (i in seq_along(idx)) {
 EOF
 }
 
-# Invoke Agent 1 (read-only) for task approval, test exceptions, or failure diagnosis
-call_architect_audit() {
-  local audit_type="$1"
-  local prompt_file="$WF_DIR/AUDIT_PROMPT.txt"
-  {
-    cat "$TEMPLATE_DIR/ARCHITECT_PROMPT.md"
-    echo -e "\n\n## AUTOMATED ORCHESTRATOR AUDIT: $audit_type\n"
-    echo "Do NOT call any tools; all diffs and logs are provided inline below."
-    echo "### CURRENT TASK:"
-    cat "$WF_DIR/CURRENT_TASK.md"
-    echo -e "\n### GIT DIFF:"
-    git diff R/ src/ tests/ DESCRIPTION 2>/dev/null || true
-    if [[ "$audit_type" == "DIAGNOSE_FAILURE" ]]; then
-      echo -e "\n### FULL DIAGNOSTICS LOG:"
-      cat "$DIAG_LOG"
-    elif [[ "$audit_type" == "REVIEW_TEST_EXCEPTION" ]]; then
-      echo -e "\n### TEST EXCEPTIONS LOG:"
-      cat "$WF_DIR/TEST_EXCEPTIONS.md"
-    fi
-  } > "$prompt_file"
-
-  gemini -p "$(cat "$prompt_file")" \
-    --policy "$TEMPLATE_DIR/orchestrator-policy.toml" \
-    --model "$ARCHITECT_MODEL"
-}
-
 # ==============================================================================
 # 4. MAIN SEQUENTIAL TASK EXECUTION LOOP
 # ==============================================================================
@@ -249,6 +237,7 @@ for task_file in "$WF_DIR"/TASK_*.md; do
       ${test_file:+--file "$test_file"} \
       --message "Execute Stage 2A (--stage happy-path) for CURRENT_TASK.md."; then
       echo "[ERROR] Agent 2 failed in Stage 2A (see WORKER_RUN.log)." | tee -a "$RUN_LOG"
+      printf "EVENT=ESCALATED\nSTAGE=2A\nTASK=%s\n" "$task_header" > "$EVENT_FILE"
       exit 1
     fi
     enforce_scope "agent2" "false" "false" "false"
@@ -285,7 +274,7 @@ for task_file in "$WF_DIR"/TASK_*.md; do
 
     if [[ "$passed" != "true" ]]; then
       echo "[ESCALATION] $task_header failed in Stage 3A." | tee -a "$RUN_LOG"
-      call_architect_audit "DIAGNOSE_FAILURE" | tee "$WF_DIR/ESCALATION.md"
+      printf "EVENT=ESCALATED\nSTAGE=3A\nTASK=%s\n" "$task_header" > "$EVENT_FILE"
       exit 1
     fi
   fi
@@ -304,6 +293,7 @@ for task_file in "$WF_DIR"/TASK_*.md; do
       ${test_file:+--file "$test_file"} \
       --message "Execute Stage 2B (--stage edge-cases) for CURRENT_TASK.md."; then
       echo "[ERROR] Agent 2 failed in Stage 2B (see WORKER_RUN.log)." | tee -a "$RUN_LOG"
+      printf "EVENT=ESCALATED\nSTAGE=2B\nTASK=%s\n" "$task_header" > "$EVENT_FILE"
       exit 1
     fi
     enforce_scope "agent2" "false" "false" "false"
@@ -341,7 +331,7 @@ for task_file in "$WF_DIR"/TASK_*.md; do
           --message "Execute Stage 2C (--stage propose-exception)."
         enforce_scope "agent2" "false" "false" "true"
 
-        decision=$(call_architect_audit "REVIEW_TEST_EXCEPTION")
+        decision=$(wait_for_manager "NEEDS_EXCEPTION_REVIEW")
         echo "$decision" | tee -a "$RUN_LOG"
         if ! grep -q "DECISION: APPROVED" <<< "$decision"; then
           git checkout -- "$test_file"
@@ -356,7 +346,7 @@ for task_file in "$WF_DIR"/TASK_*.md; do
 
     if [[ "$passed_3b" != "true" ]]; then
       echo "[ESCALATION] $task_header failed in Stage 3B." | tee -a "$RUN_LOG"
-      call_architect_audit "DIAGNOSE_FAILURE" | tee "$WF_DIR/ESCALATION.md"
+      printf "EVENT=ESCALATED\nSTAGE=3B\nTASK=%s\n" "$task_header" > "$EVENT_FILE"
       exit 1
     fi
   fi
@@ -365,11 +355,11 @@ for task_file in "$WF_DIR"/TASK_*.md; do
   # STAGE 4: MANAGER TASK COMPLETION AUDIT & WIP CHECKPOINT (Agent 1)
   # ----------------------------------------------------------------------------
   echo "[AUDIT] Requesting Agent 1 task approval..." | tee -a "$RUN_LOG"
-  audit_out=$(call_architect_audit "REVIEW_TASK")
+  audit_out=$(wait_for_manager "NEEDS_AUDIT")
   echo "$audit_out" | tee -a "$RUN_LOG"
   if ! grep -q "VERDICT: APPROVED" <<< "$audit_out"; then
     echo "[ESCALATION] Agent 1 rejected $task_header." | tee -a "$RUN_LOG"
-    echo "$audit_out" > "$WF_DIR/ESCALATION.md"
+    printf "EVENT=ESCALATED\nSTAGE=AUDIT\nTASK=%s\nREASON=%s\n" "$task_header" "$audit_out" > "$EVENT_FILE"
     exit 1
   fi
 
@@ -379,5 +369,6 @@ for task_file in "$WF_DIR"/TASK_*.md; do
   echo "[DONE] $task_header approved and checkpointed." | tee -a "$RUN_LOG"
 done
 
+printf "EVENT=COMPLETED\n" > "$EVENT_FILE"
 echo "All tasks in PLAN.md completed and approved!" | tee -a "$RUN_LOG"
 
