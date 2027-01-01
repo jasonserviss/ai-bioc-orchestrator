@@ -65,13 +65,13 @@ cleanup_wip() {
 }
 trap cleanup_wip EXIT
 
-# Run aider quietly (logging full output to WORKER_RUN.log) with a 30s heartbeat
-# so parent CLI tools do not cancel due to 5-minute stdout silence
+# Run aider quietly (logging full output to WORKER_RUN.log) with low reasoning
+# effort for speed and a 20s heartbeat to prevent parent CLI silence timeouts
 run_aider_quiet() {
-  aider --timeout 120 "$@" >> "$RUN_LOG" 2>&1 &
+  aider --timeout 180 --reasoning-effort low "$@" >> "$RUN_LOG" 2>&1 &
   local pid=$!
   while kill -0 "$pid" 2>/dev/null; do
-    sleep 30
+    sleep 20
     printf "."
   done
   printf "\n"
