@@ -1,51 +1,19 @@
-# templates/orchestrator-policy.toml
-# Strict Read-Only Policy for Agent 1 (Architect / Manager)
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = ["R", "Rscript", "rm", "mv", "cp", "git commit", "git push", "git reset"]
+decision = "deny"
+priority = 200
+deny_message = "Agent 1 cannot run R or modify git state directly. Use ai-run-workers."
 
-[sandbox]
-mode = "read-only"
+[[rule]]
+toolName = ["write_file", "replace"]
+argsPattern = "\"file_path\":\\s*\"(?!(\\.ai-workflow/|.*/\\.ai-workflow/)).*\""
+decision = "deny"
+priority = 200
+deny_message = "Agent 1 may only write inside .ai-workflow/."
 
-[tools]
-# Allow read-only inspection of the repository
-allow = [
-  "read_file",
-  "list_directory",
-  "search_files",
-  "glob"
-]
-
-# Explicitly block all direct file modifications by Agent 1
-deny = [
-  "write_file",
-  "edit_file",
-  "replace_in_file",
-  "delete_file",
-  "remove_file"
-]
-
-[shell]
-# Allow read-only git inspection and running the worker orchestrator
-allow_commands = [
-  "git status*",
-  "git diff*",
-  "git log*",
-  "ai-run-workers*",
-  "*/bin/ai-run-workers*",
-  "./bin/ai-run-workers*"
-]
-
-# Block Agent 1 from running R/devtools directly or altering files via shell
-deny_commands = [
-  "rm *",
-  "mv *",
-  "cp *",
-  "touch *",
-  "mkdir *",
-  "sed *",
-  "awk *",
-  "R *",
-  "Rscript *",
-  "git commit*",
-  "git push*",
-  "git checkout*",
-  "git reset*"
-]
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = ["ai-run-workers", "git status", "git diff", "git log"]
+decision = "allow"
+priority = 100
