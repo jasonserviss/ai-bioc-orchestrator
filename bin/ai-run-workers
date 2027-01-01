@@ -2,10 +2,16 @@
 set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ORCH_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+TEMPLATE_DIR="$(cd "$SCRIPT_DIR/../templates" && pwd)"
 cd "$REPO_ROOT"
 
 # Load global config first, then allow repo-local .env to override
-for env_file in "$HOME/.config/ai-bioc-orchestrator/.env" "$REPO_ROOT/.env"; do
+for env_file in \
+  "$HOME/.config/ai-bioc-orchestrator/.env" \
+  "$ORCH_ROOT/.env" \
+  "$REPO_ROOT/.env"; do
   if [[ -f "$env_file" ]]; then
     set -a
     # shellcheck disable=SC1090
@@ -14,8 +20,6 @@ for env_file in "$HOME/.config/ai-bioc-orchestrator/.env" "$REPO_ROOT/.env"; do
   fi
 done
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TEMPLATE_DIR="$(cd "$SCRIPT_DIR/../templates" && pwd)"
 WF_DIR="$REPO_ROOT/.ai-workflow"
 mkdir -p "$WF_DIR"
 
@@ -35,8 +39,8 @@ done
 
 TOTAL_RETRIES=$((MAX_RETRIES + EXTRA_RETRIES))
 ARCHITECT_MODEL="${ARCHITECT_MODEL:-gemini-3.5-flash-lite}"
-TESTER_MODEL="${TESTER_MODEL:-openrouter/meta-llama/llama-3.3-70b-instruct:free}"
-CODER_MODEL="${CODER_MODEL:-openrouter/meta-llama/llama-3.3-70b-instruct:free}"
+TESTER_MODEL="${TESTER_MODEL:-openrouter/recursive/flint-v1.1:free}"
+CODER_MODEL="${CODER_MODEL:-openrouter/z-ai/glm-5.3:free}"
 
 COMPLETED_FILE="$WF_DIR/COMPLETED_TASKS.txt"
 DIAG_LOG="$WF_DIR/LAST_DIAGNOSTICS.log"
@@ -44,7 +48,7 @@ RUN_LOG="$WF_DIR/WORKER_RUN.log"
 touch "$COMPLETED_FILE" "$DIAG_LOG" "$RUN_LOG"
 
 cleanup_wip() {
-  if git log -1 --pretty=%B 2>/dev/null | grep -q "^WIP(ai-orchestrator):"; then
+  if grep -q "^WIP(ai-orchestrator):" < <(git log -1 --pretty=%B 2>/dev/null); then
     git reset --soft HEAD~1 >/dev/null 2>&1 || true
   fi
 }
@@ -56,7 +60,7 @@ enforce_scope() {
   local allow_vignette="$3"
   local allow_exception="$4"
 
-  if git status --porcelain | grep -q "^ D\|^D "; then
+  if grep -q "^ D\|^D " < <(git status --porcelain); then
     echo "[POLICY VIOLATION] $role deleted a file. Reverting." | tee -a "$RUN_LOG"
     git checkout -- .
     return 1
@@ -192,17 +196,23 @@ for task_file in "$WF_DIR"/TASK_*.md; do
     task_mode="test-only"
   fi
 
-  test_file=$(grep -oE "tests/testthat/test_[^[:space:]\`]+\.R" "$WF_DIR/CURRENT_TASK.md" | head -n 1 || true)
-  target_files=$(grep -oE "(R|src|vignettes)/[^[:space:]\`]+\.(R|cpp|Rmd)" "$WF_DIR/CURRENT_TASK.md" | sort -u || true)
+    test_file=$(grep -oE "tests/testthat/test_[^[:space:]\`]+\.R" "$WF_DIR/CURRENT_TASK.md" | head -n 1 || true)
+  target_files=()
+  while IFS= read -r f; do
+    [[ -n "$f" ]] && target_files+=("$f")
+  done < <(grep -oE "(R|src|vignettes)/[^[:space:]\`]+\.(R|cpp|Rmd)" "$WF_DIR/CURRENT_TASK.md" | sort -u || true)
 
   if [[ "$task_mode" == "full" || "$task_mode" == "test-only" ]]; then
     echo "[Stage 2A] Generating happy-path tests..." | tee -a "$RUN_LOG"
-    aider --model "$TESTER_MODEL" --yes --no-auto-commits --map-tokens 0 \
+    if ! aider --model "$TESTER_MODEL" --yes --no-auto-commits --map-tokens 0 \
       --read "$TEMPLATE_DIR/AGENTS.md" \
       --read "$TEMPLATE_DIR/TESTER_PROMPT.md" \
       --read "$WF_DIR/CURRENT_TASK.md" \
       ${test_file:+--file "$test_file"} \
-      --message "Execute Stage 2A (--stage happy-path) for CURRENT_TASK.md." | tee -a "$RUN_LOG"
+      --message "Execute Stage 2A (--stage happy-path) for CURRENT_TASK.md." >> "$RUN_LOG" 2>&1; then
+      echo "[ERROR] Agent 2 failed in Stage 2A (see WORKER_RUN.log)." | tee -a "$RUN_LOG"
+      exit 1
+    fi
     enforce_scope "agent2" "false" "false" "false"
   fi
 
@@ -210,20 +220,23 @@ for task_file in "$WF_DIR"/TASK_*.md; do
     passed=false
     for attempt in $(seq 1 "$TOTAL_RETRIES"); do
       echo "[Stage 3A] Attempt $attempt/$TOTAL_RETRIES..." | tee -a "$RUN_LOG"
-      aider --model "$CODER_MODEL" --yes --no-auto-commits --map-tokens 0 \
+      if ! aider --model "$CODER_MODEL" --yes --no-auto-commits --map-tokens 0 \
         --read "$TEMPLATE_DIR/AGENTS.md" \
         --read "$TEMPLATE_DIR/CODER_PROMPT.md" \
         --read "$WF_DIR/CURRENT_TASK.md" \
         ${test_file:+--read "$test_file"} \
         --read "$DIAG_LOG" \
-        $target_files \
-        --message "Execute Stage 3A (Happy Path / Goal-First) for CURRENT_TASK.md. Fix any issues in LAST_DIAGNOSTICS.log." | tee -a "$RUN_LOG"
+        "${target_files[@]}" \
+        --message "Execute Stage 3A (Happy Path / Goal-First) for CURRENT_TASK.md. Fix any issues in LAST_DIAGNOSTICS.log." >> "$RUN_LOG" 2>&1; then
+        echo "[ERROR] Agent 3 failed on attempt $attempt (see WORKER_RUN.log)." | tee -a "$RUN_LOG"
+        continue
+      fi
 
       if ! enforce_scope "agent3" "$allow_cpp" "$allow_vignette" "false"; then
         continue
       fi
 
-      if [[ "$task_mode" == "code-only" ]] || run_r_diagnostics; then
+      if run_r_diagnostics; then
         passed=true
         break
       fi
@@ -238,31 +251,37 @@ for task_file in "$WF_DIR"/TASK_*.md; do
 
   if [[ "$task_mode" == "full" ]]; then
     echo "[Stage 2B] Adding adversarial edge-case tests..." | tee -a "$RUN_LOG"
-    aider --model "$TESTER_MODEL" --yes --no-auto-commits --map-tokens 0 \
+    if ! aider --model "$TESTER_MODEL" --yes --no-auto-commits --map-tokens 0 \
       --read "$TEMPLATE_DIR/AGENTS.md" \
       --read "$TEMPLATE_DIR/TESTER_PROMPT.md" \
       --read "$WF_DIR/CURRENT_TASK.md" \
       ${test_file:+--file "$test_file"} \
-      --message "Execute Stage 2B (--stage edge-cases) for CURRENT_TASK.md." | tee -a "$RUN_LOG"
+      --message "Execute Stage 2B (--stage edge-cases) for CURRENT_TASK.md." >> "$RUN_LOG" 2>&1; then
+      echo "[ERROR] Agent 2 failed in Stage 2B (see WORKER_RUN.log)." | tee -a "$RUN_LOG"
+      exit 1
+    fi
     enforce_scope "agent2" "false" "false" "false"
 
     passed_3b=false
     for attempt in $(seq 1 "$TOTAL_RETRIES"); do
       echo "[Stage 3B] Edge-case hardening attempt $attempt/$TOTAL_RETRIES..." | tee -a "$RUN_LOG"
-      coder_out=$(aider --model "$CODER_MODEL" --yes --no-auto-commits --map-tokens 0 \
+      if ! aider --model "$CODER_MODEL" --yes --no-auto-commits --map-tokens 0 \
         --read "$TEMPLATE_DIR/AGENTS.md" \
         --read "$TEMPLATE_DIR/CODER_PROMPT.md" \
         --read "$WF_DIR/CURRENT_TASK.md" \
         ${test_file:+--read "$test_file"} \
         --read "$DIAG_LOG" \
-        $target_files \
-        --message "Execute Stage 3B (Edge Cases) for CURRENT_TASK.md without breaking the primary goal." | tee -a "$RUN_LOG")
+        "${target_files[@]}" \
+        --message "Execute Stage 3B (Edge Cases) for CURRENT_TASK.md without breaking the primary goal." >> "$RUN_LOG" 2>&1; then
+        echo "[ERROR] Agent 3 failed in Stage 3B on attempt $attempt (see WORKER_RUN.log)." | tee -a "$RUN_LOG"
+        continue
+      fi
 
       if ! enforce_scope "agent3" "$allow_cpp" "$allow_vignette" "false"; then
         continue
       fi
 
-      if echo "$coder_out" | grep -q "REQUEST_TEST_REVIEW"; then
+      if grep -q "REQUEST_TEST_REVIEW" < <(tail -n 200 "$RUN_LOG"); then
         echo "[TEST EXCEPTION] Agent 3 requested test review." | tee -a "$RUN_LOG"
         aider --model "$TESTER_MODEL" --yes --no-auto-commits --map-tokens 0 \
           --read "$TEMPLATE_DIR/AGENTS.md" \
@@ -271,12 +290,12 @@ for task_file in "$WF_DIR"/TASK_*.md; do
           --read "$DIAG_LOG" \
           ${test_file:+--file "$test_file"} \
           --file "$WF_DIR/TEST_EXCEPTIONS.md" \
-          --message "Execute Stage 2C (--stage propose-exception)." | tee -a "$RUN_LOG"
+          --message "Execute Stage 2C (--stage propose-exception)." >> "$RUN_LOG" 2>&1
         enforce_scope "agent2" "false" "false" "true"
 
         decision=$(call_architect_audit "REVIEW_TEST_EXCEPTION")
         echo "$decision" | tee -a "$RUN_LOG"
-        if ! echo "$decision" | grep -q "DECISION: APPROVED"; then
+        if ! grep -q "DECISION: APPROVED" <<< "$decision"; then
           git checkout -- "$test_file"
         fi
       fi
@@ -297,7 +316,7 @@ for task_file in "$WF_DIR"/TASK_*.md; do
   echo "[AUDIT] Requesting Agent 1 task approval..." | tee -a "$RUN_LOG"
   audit_out=$(call_architect_audit "REVIEW_TASK")
   echo "$audit_out" | tee -a "$RUN_LOG"
-  if ! echo "$audit_out" | grep -q "VERDICT: APPROVED"; then
+  if ! grep -q "VERDICT: APPROVED" <<< "$audit_out"; then
     echo "[ESCALATION] Agent 1 rejected $task_header." | tee -a "$RUN_LOG"
     echo "$audit_out" > "$WF_DIR/ESCALATION.md"
     exit 1
@@ -310,4 +329,3 @@ for task_file in "$WF_DIR"/TASK_*.md; do
 done
 
 echo "All tasks in PLAN.md completed and approved!" | tee -a "$RUN_LOG"
-

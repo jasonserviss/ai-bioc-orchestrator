@@ -5,10 +5,13 @@ REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$REPO_ROOT"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TEMPLATE_DIR="$(cd "$SCRIPT_DIR/../templates" && pwd)"
+ORCH_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+TEMPLATE_DIR="$ORCH_ROOT/templates"
 
-# Load global config first, then allow repo-local .env to override
-for env_file in "$HOME/.config/ai-bioc-orchestrator/.env" "$REPO_ROOT/.env"; do
+for env_file in \
+  "$HOME/.config/ai-bioc-orchestrator/.env" \
+  "$ORCH_ROOT/.env" \
+  "$REPO_ROOT/.env"; do
   if [[ -f "$env_file" ]]; then
     set -a
     # shellcheck disable=SC1090
