@@ -136,17 +136,13 @@ enforce_scope() {
 run_r_diagnostics() {
   : > "$DIAG_LOG"
   local rc=0
-  Rscript - <<'EOF' >> "$DIAG_LOG" 2>&1 || rc=$?
-  # Keep your existing Rcpp::compileAttributes(), roxygen2::roxygenise(),
-  # devtools::test(), and lintr::lint_package() calls right here.
-EOF
-  git add NAMESPACE man/ 2>/dev/null || true
-  if [[ "$rc" -ne 0 ]]; then
-    tail -n 20 "$DIAG_LOG"
-    return 1
-  fi
-}
+  
+  # shellcheck disable=SC2016
+  Rscript -e 'options(warn=1); if (dir.exists("src")) Rcpp::compileAttributes(); roxygen2::roxygenise(); res <- as.data.frame(devtools::test(stop_on_failure=FALSE)); if (sum(res$failed, res$error) > 0) quit(status=1); if (length(lintr::lint_package(linters=lintr::linters_with_defaults(lintr::line_length_linter(80L)))) > 0) quit(status=1)' >> "$DIAG_LOG" 2>&1 || rc=$?
 
+  git add NAMESPACE man/ 2>/dev/null || true
+  [[ "$rc" -eq 0 ]] || { tail -n 20 "$DIAG_LOG"; return 1; }
+}
 
 # Split PLAN.md into individual TASK_XX.md files by '### TASK N' headers
 extract_tasks() {
@@ -266,6 +262,7 @@ for task_file in "$WF_DIR"/TASK_*.md; do
     if ! enforce_scope "agent2" "false" "false"; then
       exit 1
     fi
+    git add tests/testthat/ DESCRIPTION R/*-package.R 2>/dev/null || true
 
     passed_3b=false
     for attempt in $(seq 1 "$TOTAL_RETRIES"); do
