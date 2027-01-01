@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ORCH_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# Update this to your pushed Docker Hub digest once built:
+# IMAGE_NAME="<your-dockerhub-user>/ai-bioc-orchestrator:1.0.0@sha256:<digest>"
+IMAGE_NAME="${AI_BIOC_IMAGE:-ai-bioc-orchestrator:1.0.0}"
+
+if ! docker image inspect "$IMAGE_NAME" >/dev/null 2>&1; then
+  echo "Building $IMAGE_NAME..."
+  docker build -t "$IMAGE_NAME" "$ORCH_ROOT"
+fi
+
+ENV_ARGS=()
+if [[ -f "$ORCH_ROOT/.env" ]]; then
+  ENV_ARGS+=(--env-file "$ORCH_ROOT/.env")
+fi
+
+# Mount ONLY the active repo (rw), orchestrator scripts (ro), and persistent R user library cache
+exec docker run --rm -it \
+  "${ENV_ARGS[@]}" \
+  -v "$REPO_ROOT:/workspace" \
+  -v "$ORCH_ROOT:/opt/orchestrator:ro" \
+  -v "ai-bioc-r-lib:/usr/local/lib/R/host-site-library" \
+  -e R_LIBS_USER="/usr/local/lib/R/host-site-library" \
+  -w /workspace \
+  "$IMAGE_NAME" "$@"

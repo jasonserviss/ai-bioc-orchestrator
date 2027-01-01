@@ -4,24 +4,18 @@ set -euo pipefail
 # ==============================================================================
 # 1. REPOSITORY & ENVIRONMENT INITIALIZATION
 # ==============================================================================
-REPO_ROOT="$(git rev-parse --show-toplevel)"
+REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ORCH_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-TEMPLATE_DIR="$(cd "$SCRIPT_DIR/../templates" && pwd)"
 cd "$REPO_ROOT"
 
-# Load global config first, then orchestrator .env, then repo-local override
-for env_file in \
-  "$HOME/.config/ai-bioc-orchestrator/.env" \
-  "$ORCH_ROOT/.env" \
-  "$REPO_ROOT/.env"; do
-  if [[ -f "$env_file" ]]; then
-    set -a
-    # shellcheck disable=SC1090
-    source "$env_file"
-    set +a
-  fi
-done
+# Load single .env from orchestrator root if present (on host; Docker uses --env-file)
+if [[ -f "$ORCH_ROOT/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$ORCH_ROOT/.env"
+  set +a
+fi
 
 WF_DIR="$REPO_ROOT/.ai-workflow"
 mkdir -p "$WF_DIR"
@@ -44,22 +38,19 @@ while [[ $# -gt 0 ]]; do
 done
 
 TOTAL_RETRIES=$((MAX_RETRIES + EXTRA_RETRIES))
-TESTER_MODEL="${TESTER_MODEL:-openrouter/recursive/flint-v1.1:free}"
-CODER_MODEL="${CODER_MODEL:-openrouter/z-ai/glm-5.3:free}"
+TESTER_MODEL="${TESTER_MODEL:-openai/nvidia/nemotron-3.5-lightning:free}"
+CODER_MODEL="${CODER_MODEL:-openai/nvidia/nemotron-3-ultra-550b-a55b:free}"
 
 COMPLETED_FILE="$WF_DIR/COMPLETED_TASKS.txt"
 DIAG_LOG="$WF_DIR/LAST_DIAGNOSTICS.log"
 RUN_LOG="$WF_DIR/WORKER_RUN.log"
-EVENT_FILE="$WF_DIR/EVENT.flag"
-DECISION_FILE="$WF_DIR/AUDIT_DECISION.txt"
 touch "$COMPLETED_FILE" "$DIAG_LOG" "$RUN_LOG"
-rm -f "$EVENT_FILE" "$DECISION_FILE"
 
 # ==============================================================================
-# 3. HELPER FUNCTIONS (WIP CLEANUP, AIDER RUNNER, SCOPE, R CHECKS & HANDSHAKE)
+# 3. HELPER FUNCTIONS (WIP CLEANUP, AIDER RUNNER, ANTI-CHEAT GUARDS & R CHECKS)
 # ==============================================================================
 
-# Squash temporary WIP checkpoints back to working tree on exit
+# Squash temporary WIP commits back into unstaged working tree on exit
 cleanup_wip() {
   if grep -q "^WIP(ai-orchestrator):" < <(git log -1 --pretty=%B 2>/dev/null); then
     git reset --soft HEAD~1 >/dev/null 2>&1 || true
@@ -67,48 +58,33 @@ cleanup_wip() {
 }
 trap cleanup_wip EXIT
 
-# Run aider quietly with low reasoning effort for speed and a 20s heartbeat
-# Run aider quietly with low reasoning effort for speed and a 20s heartbeat
-run_aider_quiet() {
-  aider --timeout 180 --edit-format diff --no-suggest-shell-commands "$@" >> "$RUN_LOG" 2>&1 &
-  local pid=$!
-  while kill -0 "$pid" 2>/dev/null; do
-    sleep 20
-    printf "."
-  done
-  printf "\n"
-  wait "$pid"
+# Run aider quietly and print exact error lines immediately if it fails
+run_aider_step() {
+  local role_label="$1"
+  shift
+  if ! aider --timeout 180 --edit-format diff --no-suggest-shell-commands --no-browser \
+    --yes --no-auto-commits --map-tokens 0 "$@" >> "$RUN_LOG" 2>&1; then
+    echo "[ERROR] $role_label API/CLI call failed. Last errors from WORKER_RUN.log:"
+    grep -iE "error|exception|rate-limit|badrequest|notfound" "$RUN_LOG" | tail -n 8 || tail -n 15 "$RUN_LOG"
+    return 1
+  fi
+  return 0
 }
 
-# Pause worker loop and signal Agent 1 via EVENT.flag (zero-token wait)
-wait_for_manager() {
-  local event_type="$1" # NEEDS_AUDIT | NEEDS_EXCEPTION_REVIEW
-  rm -f "$DECISION_FILE"
-  printf "EVENT=%s\nTASK=%s\n" "$event_type" "$task_header" > "$EVENT_FILE"
-  echo "[WAITING] Signaled Agent 1 ($event_type) via EVENT.flag..." | tee -a "$RUN_LOG"
-
-  while [[ ! -s "$DECISION_FILE" ]]; do
-    sleep 5
-  done
-
-  rm -f "$EVENT_FILE"
-  cat "$DECISION_FILE"
-}
-
-# Verify the active agent only modified files allowed by its role permissions
+# Deterministic Bash guard: block deletions and enforce per-role file boundaries
 enforce_scope() {
   local role="$1"
   local allow_cpp="$2"
   local allow_vignette="$3"
-  local allow_exception="$4"
 
-  # Block all file deletions
+  # 1. Anti-deletion guard: block any file deletion
   if grep -q "^ D\|^D " < <(git status --porcelain); then
-    echo "[POLICY VIOLATION] $role deleted a file. Reverting." | tee -a "$RUN_LOG"
+    echo "[ANTI-CHEAT] $role deleted a file. Reverting." | tee -a "$RUN_LOG"
     git checkout -- .
     return 1
   fi
 
+  # 2. Role file-boundary guard
   local changed_files
   changed_files=$(git status --porcelain | awk '{print $2}')
   for f in $changed_files; do
@@ -118,9 +94,6 @@ enforce_scope() {
       if [[ "$f" =~ ^tests/testthat/test_[^/]+\.R$ ]] || \
          [[ "$f" == "DESCRIPTION" ]] || \
          [[ "$f" =~ ^R/[^/]+-package\.R$ ]]; then
-        continue
-      fi
-      if [[ "$allow_exception" == "true" && "$f" == ".ai-workflow/TEST_EXCEPTIONS.md" ]]; then
         continue
       fi
     elif [[ "$role" == "agent3" ]]; then
@@ -136,17 +109,17 @@ enforce_scope() {
       fi
     fi
 
-    echo "[POLICY VIOLATION] $role touched unauthorized file: $f. Reverting." | tee -a "$RUN_LOG"
+    echo "[ANTI-CHEAT] $role modified unauthorized file: $f. Reverting." | tee -a "$RUN_LOG"
     git checkout -- "$f" 2>/dev/null || rm -f "$f"
     return 1
   done
   return 0
 }
 
-# Run Rcpp attributes, roxygen2, testthat, and 80-char lintr checks (un-truncated)
+# Hard R verification gate: roxygen2 + devtools::test + 80-char lintr
 run_r_diagnostics() {
   : > "$DIAG_LOG"
-  Rscript - <<'EOF' >> "$DIAG_LOG" 2>&1
+  if ! Rscript - <<'EOF' >> "$DIAG_LOG" 2>&1
 options(warn = 1)
 if (dir.exists("src") && length(list.files("src", pattern = "\\.(cpp|c)$")) > 0) {
   cat("=== Rcpp::compileAttributes() ===\n")
@@ -171,6 +144,12 @@ if (requireNamespace("lintr", quietly = TRUE)) {
   }
 }
 EOF
+  then
+    echo "[DIAGNOSTICS FAILED] Summary from LAST_DIAGNOSTICS.log:"
+    tail -n 20 "$DIAG_LOG"
+    return 1
+  fi
+  return 0
 }
 
 # Split PLAN.md into individual TASK_XX.md files by '### TASK N' headers
@@ -191,7 +170,7 @@ EOF
 }
 
 # ==============================================================================
-# 4. MAIN SEQUENTIAL TASK EXECUTION LOOP
+# 4. FOREGROUND SEQUENTIAL TASK LOOP
 # ==============================================================================
 rm -f "$WF_DIR"/TASK_*.md
 extract_tasks
@@ -207,7 +186,6 @@ for task_file in "$WF_DIR"/TASK_*.md; do
   echo "==========================================" | tee -a "$RUN_LOG"
   echo "Starting $task_header" | tee -a "$RUN_LOG"
 
-  # Detect task-level permissions and execution mode
   allow_cpp="false"
   grep -qiE "src/|Rcpp|C\+\+" "$WF_DIR/CURRENT_TASK.md" && allow_cpp="true"
   allow_vignette="false"
@@ -226,56 +204,40 @@ for task_file in "$WF_DIR"/TASK_*.md; do
     [[ -n "$f" ]] && target_files+=("$f")
   done < <(grep -oE "(R|src|vignettes)/[^[:space:]\`]+\.(R|cpp|Rmd)" "$WF_DIR/CURRENT_TASK.md" | sort -u || true)
 
-  # ----------------------------------------------------------------------------
-  # STAGE 2A: HAPPY-PATH TESTS (Agent 2 — Valid Inputs / Core Goal Only)
-  # ----------------------------------------------------------------------------
+  # --- STAGE 2A: HAPPY-PATH TESTS (Model A — Writes Only to tests/testthat/) ---
   if [[ "$task_mode" == "full" || "$task_mode" == "test-only" ]]; then
-    echo "[Stage 2A] Generating happy-path tests..." | tee -a "$RUN_LOG"
-    if ! run_aider_quiet --model "$TESTER_MODEL" --yes --no-auto-commits --map-tokens 0 \
-      --read "$TEMPLATE_DIR/AGENTS.md" \
-      --read "$TEMPLATE_DIR/TESTER_PROMPT.md" \
+    echo "[Stage 2A] Generating core unit tests ($TESTER_MODEL)..." | tee -a "$RUN_LOG"
+    if ! run_aider_step "Agent 2 (Tester)" \
+      --model "$TESTER_MODEL" \
       --read "$WF_DIR/CURRENT_TASK.md" \
       ${test_file:+--file "$test_file"} \
-      --message "Execute Stage 2A (--stage happy-path) for CURRENT_TASK.md."; then
-      echo "[ERROR] Agent 2 failed in Stage 2A (see WORKER_RUN.log)." | tee -a "$RUN_LOG"
-      printf "EVENT=ESCALATED\nSTAGE=2A\nTASK=%s\n" "$task_header" > "$EVENT_FILE"
+      --message "Write concise testthat unit tests for the primary goal in CURRENT_TASK.md. Use <=80-char lines. Edit ONLY the test file."; then
       exit 1
     fi
-    enforce_scope "agent2" "false" "false" "false"
+    enforce_scope "agent2" "false" "false"
   fi
 
-  # ----------------------------------------------------------------------------
-  # STAGE 3A: GOAL-FIRST IMPLEMENTATION (Agent 3 — Pass Happy Path First)
-  # ----------------------------------------------------------------------------
+  # --- STAGE 3A: IMPLEMENTATION (Model B — Tests Locked Read-Only) ---
   if [[ "$task_mode" == "full" || "$task_mode" == "code-only" ]]; then
     passed=false
     for attempt in $(seq 1 "$TOTAL_RETRIES"); do
-      echo "[Stage 3A] Attempt $attempt/$TOTAL_RETRIES..." | tee -a "$RUN_LOG"
-      if ! run_aider_quiet --model "$CODER_MODEL" --yes --no-auto-commits --map-tokens 0 \
-        --read "$TEMPLATE_DIR/AGENTS.md" \
-        --read "$TEMPLATE_DIR/CODER_PROMPT.md" \
+      echo "[Stage 3A] Implementing ($CODER_MODEL) — Attempt $attempt/$TOTAL_RETRIES..." | tee -a "$RUN_LOG"
+      if ! run_aider_step "Agent 3 (Coder)" \
+        --model "$CODER_MODEL" \
         --read "$WF_DIR/CURRENT_TASK.md" \
         ${test_file:+--read "$test_file"} \
         --read "$DIAG_LOG" \
         "${target_files[@]}" \
-        --message "Execute Stage 3A (Happy Path / Goal-First) for CURRENT_TASK.md. Fix any issues in LAST_DIAGNOSTICS.log."; then
-        echo "[ERROR] Agent 3 failed on attempt $attempt (see WORKER_RUN.log)." | tee -a "$RUN_LOG"
+        --message "Implement the exact changes described in CURRENT_TASK.md. Follow R/Bioconductor standards (<=80-char lines, roxygen2 docs, pkg::fun()). Fix any errors in LAST_DIAGNOSTICS.log. Make minimal, focused edits."; then
         continue
       fi
 
-      if ! enforce_scope "agent3" "$allow_cpp" "$allow_vignette" "false"; then
-        continue
-      fi
-      
-      # Ensure Agent 3 actually modified at least one file before running checks
-      if [[ -z "$(git status --porcelain R/ src/ tests/ vignettes/ DESCRIPTION README.Rmd 2>/dev/null)" ]]; then
-        echo "[RETRY] Agent 3 produced no file edits on attempt $attempt." | tee -a "$RUN_LOG"
+      if ! enforce_scope "agent3" "$allow_cpp" "$allow_vignette"; then
         continue
       fi
 
-      # Reject if Agent 3 exited 0 without modifying any tracked/untracked files
       if [[ -z "$(git status --porcelain R/ src/ tests/ vignettes/ DESCRIPTION README.Rmd 2>/dev/null)" ]]; then
-        echo "[RETRY] Agent 3 produced no file changes on attempt $attempt." | tee -a "$RUN_LOG"
+        echo "[RETRY] No file edits produced on attempt $attempt." | tee -a "$RUN_LOG"
         continue
       fi
 
@@ -286,81 +248,38 @@ for task_file in "$WF_DIR"/TASK_*.md; do
     done
 
     if [[ "$passed" != "true" ]]; then
-      echo "[ESCALATION] $task_header failed in Stage 3A." | tee -a "$RUN_LOG"
-      printf "EVENT=ESCALATED\nSTAGE=3A\nTASK=%s\n" "$task_header" > "$EVENT_FILE"
+      echo "[FAILED] $task_header failed after $TOTAL_RETRIES attempts. Review LAST_DIAGNOSTICS.log." | tee -a "$RUN_LOG"
       exit 1
     fi
   fi
 
-  # ----------------------------------------------------------------------------
-  # STAGE 2B & 3B: ADVERSARIAL EDGE CASES & HARDENING (Full Mode Only)
-  # ----------------------------------------------------------------------------
+  # --- STAGE 2B & 3B: EDGE-CASE TESTS & HARDENING (Full Mode Only) ---
   if [[ "$task_mode" == "full" ]]; then
-
-    # --- STAGE 2B: ADVERSARIAL EDGE-CASE TESTS (Agent 2) ---
-    echo "[Stage 2B] Adding adversarial edge-case tests..." | tee -a "$RUN_LOG"
-    if ! run_aider_quiet --model "$TESTER_MODEL" --yes --no-auto-commits --map-tokens 0 \
-      --read "$TEMPLATE_DIR/AGENTS.md" \
-      --read "$TEMPLATE_DIR/TESTER_PROMPT.md" \
+    echo "[Stage 2B] Adding edge-case tests ($TESTER_MODEL)..." | tee -a "$RUN_LOG"
+    if ! run_aider_step "Agent 2 (Tester)" \
+      --model "$TESTER_MODEL" \
       --read "$WF_DIR/CURRENT_TASK.md" \
       ${test_file:+--file "$test_file"} \
-      --message "Execute Stage 2B (--stage edge-cases) for CURRENT_TASK.md."; then
-      echo "[ERROR] Agent 2 failed in Stage 2B (see WORKER_RUN.log)." | tee -a "$RUN_LOG"
-      printf "EVENT=ESCALATED\nSTAGE=2B\nTASK=%s\n" "$task_header" > "$EVENT_FILE"
+      --message "Add edge-case testthat tests (NA values, empty inputs, invalid arguments) for CURRENT_TASK.md. Use <=80-char lines."; then
       exit 1
     fi
-    enforce_scope "agent2" "false" "false" "false"
+    enforce_scope "agent2" "false" "false"
 
-    # --- STAGE 3B: EDGE-CASE HARDENING LOOP (Agent 3) ---
     passed_3b=false
     for attempt in $(seq 1 "$TOTAL_RETRIES"); do
-      echo "[Stage 3B] Edge-case hardening attempt $attempt/$TOTAL_RETRIES..." | tee -a "$RUN_LOG"
-      if ! run_aider_quiet --model "$CODER_MODEL" --yes --no-auto-commits --map-tokens 0 \
-        --read "$TEMPLATE_DIR/AGENTS.md" \
-        --read "$TEMPLATE_DIR/CODER_PROMPT.md" \
+      echo "[Stage 3B] Hardening edge cases ($CODER_MODEL) — Attempt $attempt/$TOTAL_RETRIES..." | tee -a "$RUN_LOG"
+      if ! run_aider_step "Agent 3 (Coder)" \
+        --model "$CODER_MODEL" \
         --read "$WF_DIR/CURRENT_TASK.md" \
         ${test_file:+--read "$test_file"} \
         --read "$DIAG_LOG" \
         "${target_files[@]}" \
-        --message "Execute Stage 3B (Edge Cases) for CURRENT_TASK.md without breaking the primary goal."; then
-        echo "[ERROR] Agent 3 failed in Stage 3B on attempt $attempt (see WORKER_RUN.log)." | tee -a "$RUN_LOG"
+        --message "Update the target files to pass the edge-case tests without breaking the primary goal. Keep lines <=80 chars."; then
         continue
       fi
 
-      if ! enforce_scope "agent3" "$allow_cpp" "$allow_vignette" "false"; then
+      if ! enforce_scope "agent3" "$allow_cpp" "$allow_vignette"; then
         continue
-      fi
-      
-      # Ensure Agent 3 actually modified at least one file before running checks
-      if [[ -z "$(git status --porcelain R/ src/ tests/ vignettes/ DESCRIPTION README.Rmd 2>/dev/null)" ]]; then
-        echo "[RETRY] Agent 3 produced no file edits on attempt $attempt." | tee -a "$RUN_LOG"
-        continue
-      fi
-
-      # Reject if Agent 3 exited 0 without modifying any tracked/untracked files
-      if [[ -z "$(git status --porcelain R/ src/ tests/ vignettes/ DESCRIPTION README.Rmd 2>/dev/null)" ]]; then
-        echo "[RETRY] Agent 3 produced no file changes on attempt $attempt." | tee -a "$RUN_LOG"
-        continue
-      fi
-
-      # --- STAGE 2C: TEST EXCEPTION PROPOSAL & AGENT 1 GATEKEEPER ---
-      if grep -q "REQUEST_TEST_REVIEW" < <(tail -n 200 "$RUN_LOG"); then
-        echo "[TEST EXCEPTION] Agent 3 requested test review." | tee -a "$RUN_LOG"
-        run_aider_quiet --model "$TESTER_MODEL" --yes --no-auto-commits --map-tokens 0 \
-          --read "$TEMPLATE_DIR/AGENTS.md" \
-          --read "$TEMPLATE_DIR/TESTER_PROMPT.md" \
-          --read "$WF_DIR/CURRENT_TASK.md" \
-          --read "$DIAG_LOG" \
-          ${test_file:+--file "$test_file"} \
-          --file "$WF_DIR/TEST_EXCEPTIONS.md" \
-          --message "Execute Stage 2C (--stage propose-exception)."
-        enforce_scope "agent2" "false" "false" "true"
-
-        decision=$(wait_for_manager "NEEDS_EXCEPTION_REVIEW")
-        echo "$decision" | tee -a "$RUN_LOG"
-        if ! grep -q "DECISION: APPROVED" <<< "$decision"; then
-          git checkout -- "$test_file"
-        fi
       fi
 
       if run_r_diagnostics; then
@@ -370,30 +289,17 @@ for task_file in "$WF_DIR"/TASK_*.md; do
     done
 
     if [[ "$passed_3b" != "true" ]]; then
-      echo "[ESCALATION] $task_header failed in Stage 3B." | tee -a "$RUN_LOG"
-      printf "EVENT=ESCALATED\nSTAGE=3B\nTASK=%s\n" "$task_header" > "$EVENT_FILE"
+      echo "[FAILED] $task_header failed edge-case hardening. Review LAST_DIAGNOSTICS.log." | tee -a "$RUN_LOG"
       exit 1
     fi
   fi
 
-  # ----------------------------------------------------------------------------
-  # STAGE 4: MANAGER TASK COMPLETION AUDIT & WIP CHECKPOINT (Agent 1)
-  # ----------------------------------------------------------------------------
-  echo "[AUDIT] Requesting Agent 1 task approval..." | tee -a "$RUN_LOG"
-  audit_out=$(wait_for_manager "NEEDS_AUDIT")
-  echo "$audit_out" | tee -a "$RUN_LOG"
-  if ! grep -q "VERDICT: APPROVED" <<< "$audit_out"; then
-    echo "[ESCALATION] Agent 1 rejected $task_header." | tee -a "$RUN_LOG"
-    printf "EVENT=ESCALATED\nSTAGE=AUDIT\nTASK=%s\nREASON=%s\n" "$task_header" "$audit_out" > "$EVENT_FILE"
-    exit 1
-  fi
-
+  # --- CHECKPOINT COMPLETED TASK ---
   git add R/ src/ tests/ vignettes/ man/ DESCRIPTION NAMESPACE README.Rmd 2>/dev/null || true
   git commit -m "WIP(ai-orchestrator): $task_header" >/dev/null 2>&1 || true
   echo "$task_header" >> "$COMPLETED_FILE"
-  echo "[DONE] $task_header approved and checkpointed." | tee -a "$RUN_LOG"
+  echo "[DONE] $task_header passed all checks." | tee -a "$RUN_LOG"
 done
 
-printf "EVENT=COMPLETED\n" > "$EVENT_FILE"
-echo "All tasks in PLAN.md completed and approved!" | tee -a "$RUN_LOG"
+echo "All tasks in PLAN.md completed!" | tee -a "$RUN_LOG"
 

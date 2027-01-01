@@ -8,17 +8,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ORCH_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TEMPLATE_DIR="$ORCH_ROOT/templates"
 
-for env_file in \
-  "$HOME/.config/ai-bioc-orchestrator/.env" \
-  "$ORCH_ROOT/.env" \
-  "$REPO_ROOT/.env"; do
-  if [[ -f "$env_file" ]]; then
-    set -a
-    # shellcheck disable=SC1090
-    source "$env_file"
-    set +a
-  fi
-done
+if [[ -f "$ORCH_ROOT/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$ORCH_ROOT/.env"
+  set +a
+fi
 
 mkdir -p .ai-workflow
 touch .ai-workflow/PLAN.md \
