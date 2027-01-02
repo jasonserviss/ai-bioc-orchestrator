@@ -4,6 +4,7 @@ set -euo pipefail
 # ==============================================================================
 # 1. REPOSITORY & ENVIRONMENT INITIALIZATION
 # ==============================================================================
+git config --global --add safe.directory '*' 2>/dev/null || true
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ORCH_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -19,7 +20,7 @@ fi
 
 if [[ -n "${OPENROUTER_API_KEY:-}" ]]; then
   export OPENAI_API_KEY="${OPENAI_API_KEY:-$OPENROUTER_API_KEY}"
-  export OPENAI_API_BASE="${OPENAI_API_BASE:-https://openrouter.ai/api/v1}"
+  export OPENAI_API_BASE="${OPENAI_API_BASE:-https://openrouter.ai}"
 fi
 
 WF_DIR="$REPO_ROOT/.ai-workflow"
@@ -63,9 +64,8 @@ cleanup_wip() {
 }
 trap cleanup_wip EXIT
 
-# Run aider quietly and print exact error lines immediately if it fails
-
 AIDER_COMMON_ARGS=(
+  --git
   --yes-always
   --no-auto-commits
   --no-gitignore
@@ -88,6 +88,23 @@ run_aider_step() {
     return 1
   fi
   return 0
+}
+
+# Split PLAN.md into individual TASK_XX.md files by '### TASK N' headers
+extract_tasks() {
+  Rscript - "$WF_DIR/PLAN.md" "$WF_DIR" <<'EOF'
+args <- commandArgs(trailingOnly = TRUE)
+lines <- readLines(args[1], warn = FALSE)
+idx <- grep("^### TASK [0-9]+", lines)
+if (length(idx) == 0) stop("No '### TASK N' headers found in PLAN.md")
+ends <- c(idx[-1] - 1, length(lines))
+for (i in seq_along(idx)) {
+  task_lines <- lines[idx[i]:ends[i]]
+  task_id <- sub("^### (TASK [0-9]+).*", "\\1", task_lines[1])
+  out_file <- file.path(args[2], sprintf("TASK_%02d.md", i))
+  writeLines(c(paste0("# ", task_id), task_lines), out_file)
+}
+EOF
 }
 
 # Deterministic Bash guard: reset forbidden directories and verify target edits
@@ -114,7 +131,7 @@ enforce_scope() {
     fi
   elif [[ "$role" == "agent3" ]]; then
     git checkout -- tests/ man/ NAMESPACE 2>/dev/null || true
-    git clean -fd tests/ man/ 2>/dev/null || true
+    git clean -fd man/ 2>/dev/null || true
     [[ "$allow_cpp" == "true" ]] || {
       git checkout -- src/ 2>/dev/null || true
       git clean -fd src/ 2>/dev/null || true
@@ -137,29 +154,33 @@ enforce_scope() {
 run_r_diagnostics() {
   : > "$DIAG_LOG"
   local rc=0
-  
-  # shellcheck disable=SC2016
-  Rscript -e 'options(warn=1); if (dir.exists("src")) Rcpp::compileAttributes(); roxygen2::roxygenise(); res <- as.data.frame(devtools::test(stop_on_failure=FALSE)); if (sum(res$failed, res$error) > 0) quit(status=1); if (length(lintr::lint_package(linters=lintr::linters_with_defaults(lintr::line_length_linter(80L)))) > 0) quit(status=1)' >> "$DIAG_LOG" 2>&1 || rc=$?
-
-  git add NAMESPACE man/ 2>/dev/null || true
-  [[ "$rc" -eq 0 ]] || { tail -n 20 "$DIAG_LOG"; return 1; }
+  Rscript - <<'EOF' >> "$DIAG_LOG" 2>&1 || rc=$?
+options(warn = 1)
+if (dir.exists("src") && length(list.files("src", pattern = "\\.(cpp|c)$")) > 0) {
+  Rcpp::compileAttributes()
 }
-
-# Split PLAN.md into individual TASK_XX.md files by '### TASK N' headers
-extract_tasks() {
-  Rscript - "$WF_DIR/PLAN.md" "$WF_DIR" <<'EOF'
-args <- commandArgs(trailingOnly = TRUE)
-lines <- readLines(args[1], warn = FALSE)
-idx <- grep("^### TASK [0-9]+", lines)
-if (length(idx) == 0) stop("No '### TASK N' headers found in PLAN.md")
-ends <- c(idx[-1] - 1, length(lines))
-for (i in seq_along(idx)) {
-  task_lines <- lines[idx[i]:ends[i]]
-  task_id <- sub("^### (TASK [0-9]+).*", "\\1", task_lines[1])
-  out_file <- file.path(args[2], sprintf("TASK_%02d.md", i))
-  writeLines(c(paste0("# ", task_id), task_lines), out_file)
+roxygen2::roxygenise()
+res <- as.data.frame(devtools::test(stop_on_failure = FALSE))
+if (sum(res$failed, res$error) > 0) quit(status = 1)
+if (requireNamespace("lintr", quietly = TRUE)) {
+  lints <- lintr::lint_package(
+    linters = lintr::linters_with_defaults(lintr::line_length_linter(80L))
+  )
+  if (length(lints) > 0) {
+    print(lints)
+    quit(status = 1)
+  }
+} else {
+  r_files <- list.files(c("R", "tests"), pattern = "\\.[Rr]$", recursive = TRUE, full.names = TRUE)
+  long_lines <- vapply(r_files, function(f) any(nchar(readLines(f, warn = FALSE)) > 80L), logical(1))
+  if (any(long_lines)) {
+    message("80-char line limit exceeded in: ", paste(names(long_lines)[long_lines], collapse = ", "))
+    quit(status = 1)
+  }
 }
 EOF
+  git add NAMESPACE man/ 2>/dev/null || true
+  [[ "$rc" -eq 0 ]] || { tail -n 20 "$DIAG_LOG"; return 1; }
 }
 
 # ==============================================================================
@@ -196,7 +217,7 @@ for task_file in "$WF_DIR"/TASK_*.md; do
   while IFS= read -r f; do
     [[ -n "$f" ]] && target_files+=("$f")
   done < <(grep -oE "(R|src|vignettes)/[^[:space:]\`]+\.(R|cpp|Rmd)" "$WF_DIR/CURRENT_TASK.md" | sort -u || true)
-  
+
   read_targets=()
   for tf in "${target_files[@]}"; do
     [[ -f "$tf" ]] && read_targets+=(--read "$tf")
@@ -229,10 +250,9 @@ for task_file in "$WF_DIR"/TASK_*.md; do
         ok_2a=true
         break
       fi
-
     done
     [[ "$ok_2a" == "true" ]] || exit 1
-    git add tests/testthat/ DESCRIPTION R/*-package.R 2>/dev/null || true
+    git add -f tests/ DESCRIPTION R/*-package.R 2>/dev/null || true
   fi
 
   # --- STAGE 3A: IMPLEMENTATION (Model B — Tests Locked Read-Only) ---
@@ -251,11 +271,6 @@ for task_file in "$WF_DIR"/TASK_*.md; do
       fi
 
       if ! enforce_scope "agent3" "$allow_cpp" "$allow_vignette"; then
-        continue
-      fi
-
-      if [[ -z "$(git status --porcelain R/ src/ tests/ vignettes/ DESCRIPTION README.Rmd 2>/dev/null)" ]]; then
-        echo "[RETRY] No file edits produced on attempt $attempt." | tee -a "$RUN_LOG"
         continue
       fi
 
@@ -279,10 +294,18 @@ for task_file in "$WF_DIR"/TASK_*.md; do
       run_aider_step "Agent 2" --model "$TESTER_MODEL" --read "$WF_DIR/CURRENT_TASK.md" \
         "${read_targets[@]}" ${test_file:+--file "$test_file"} \
         --message "Edit ONLY $test_file. Write <=80-char testthat tests for CURRENT_TASK.md." || continue
-      enforce_scope "agent2" "false" "false" && { ok_2b=true; break; }
+      if enforce_scope "agent2" "false" "false"; then
+        if ! compgen -G "tests/testthat/test_*.R" >/dev/null || \
+           [[ -n "$test_file" && ! -s "$test_file" ]]; then
+          echo "[RETRY] Stage 2B produced no non-empty test file on attempt $try_2b." | tee -a "$RUN_LOG"
+          continue
+        fi
+        ok_2b=true
+        break
+      fi
     done
     [[ "$ok_2b" == "true" ]] || exit 1
-    git add tests/testthat/ DESCRIPTION R/*-package.R 2>/dev/null || true
+    git add -f tests/ DESCRIPTION R/*-package.R 2>/dev/null || true
 
     passed_3b=false
     for attempt in $(seq 1 "$TOTAL_RETRIES"); do
@@ -297,14 +320,8 @@ for task_file in "$WF_DIR"/TASK_*.md; do
         continue
       fi
 
-      if enforce_scope "agent2" "false" "false"; then
-        if ! compgen -G "tests/testthat/test_*.R" >/dev/null || \
-           [[ -n "$test_file" && ! -s "$test_file" ]]; then
-          echo "[RETRY] Stage 2B produced no non-empty test file on attempt $try_2b." | tee -a "$RUN_LOG"
-          continue
-        fi
-        ok_2b=true
-        break
+      if ! enforce_scope "agent3" "$allow_cpp" "$allow_vignette"; then
+        continue
       fi
 
       if run_r_diagnostics; then

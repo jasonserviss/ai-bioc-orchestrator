@@ -2,7 +2,8 @@ FROM bioconductor/bioconductor_docker@sha256:5053f59de1c1a79b5a05d820ba722bae62d
 
 # 1. Pin CRAN & Bioconductor to an immutable Posit Package Manager date snapshot
 ARG SNAPSHOT_DATE=2025-04-01
-ENV CRAN_REPO="https://p3m.dev{SNAPSHOT_DATE}"
+ENV CRAN_REPO="https://p3m.dev/cran/${SNAPSHOT_DATE}"
+
 
 RUN Rscript -e " \
   options(repos = c(CRAN = Sys.getenv('CRAN_REPO'))); \
